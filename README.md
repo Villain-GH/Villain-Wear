@@ -12,7 +12,7 @@
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-8a5cff?style=for-the-badge" alt="License: GPL-3.0-or-later"></a>
   <br>
   <img src="https://img.shields.io/badge/game-1.0.2.1-1f1f2e?style=for-the-badge" alt="Game version 1.0.2.1">
-  <img src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20Linux%20(PengVIn)-1f1f2e?style=for-the-badge" alt="Runs on Windows and Linux (PengVIn)">
+  <img src="https://img.shields.io/badge/runs%20on-Windows%20%7C%20Linux-1f1f2e?style=for-the-badge" alt="Runs on Windows and Linux">
   <img src="https://img.shields.io/badge/VISE-not%20needed-1f1f2e?style=for-the-badge" alt="VISE not needed">
   <a href="https://ko-fi.com/villaininthisgame"><img src="https://img.shields.io/badge/support%20me-1f1f2e?style=for-the-badge&logo=kofi&logoColor=ff5e5b" alt="Support me on Ko-fi"></a>
 </p>
@@ -32,15 +32,15 @@
 
 Villain Wear is a Create-A-Character studio you can open anywhere in the game. You can change clothing, hair, face, body, makeup, tattoos and fursuits on a live preview of your character, then press **Wear** to put the look on. It runs natively on both systems:
 
-- **Windows:** one drop-in plugin, **`villain-wear.dll`**, for most Windows launchers. It loads from the launcher's `mods\` folder, so it never conflicts with another `winmm.dll` or ASI loader.
-- **Linux:** a native PengVIn mod, **`libvillain_wear.so`**, switched on in the PengVIn Launcher's **Mods** tab.
+- **Windows:** one drop-in plugin, **`villain-wear.dll`**. It loads from the `mods\` folder, so it never conflicts with another `winmm.dll` or ASI loader.
+- **Linux:** a native mod, **`libvillain_wear.so`**, switched on in the **Mods** tab.
 
 **Download** the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)** (v0.2.3-rc.3) or the **[stable release](https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.2)** (v0.2.2).
 
 | System | File |
 |---|---|
 | Windows | `Villain-Wear-v<version>.zip` |
-| Linux (PengVIn) | `Villain-Wear-v<version>-PengVIn.tar.gz` |
+| Linux | `Villain-Wear-v<version>-PengVIn.tar.gz` |
 
 **Author:** Villain ([Villain-GH](https://github.com/Villain-GH))
 **License:** GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
@@ -66,7 +66,7 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 - **Wear another character.** You can wear another character's look, or switch to a different character model.
 - **Random look and Random character.** A random look picks a hairstyle, top, bottom, shoes, hair colour and garment dyes. Random never picks pieces known to show nudity or pieces the game does not draw on that body.
 - **Undo, Redo and Reset.** Each step goes back one change; Reset returns to the look of your last Wear.
-- **Move characters between installs**. Export on the Looks tab writes the whole character (body, face, eye and hair colour, colourways and material colours) to one file; Import reads it on another install or launcher. NSFWear pieces and tones ride along in an encoded block, read back only where NSFWear is installed.
+- **Move characters between installs**. Export on the Looks tab writes the whole character (body, face, eye and hair colour, colourways and material colours) to one file; Import reads it on another install. NSFWear pieces and tones ride along in an encoded block, read back only where NSFWear is installed.
 - **Built-in Protagonist Swap**. Play as another character; outfits from a home wardrobe or the car trunk go onto that character.
 
 ### Clothing
@@ -107,7 +107,7 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 
 ### Windows
 1. Extract the zip anywhere.
-2. Run **`install.bat`** and point it at your launcher's **`mods`** folder (or its `bin` folder: `install.bat` then installs into `mods\`). It copies:
+2. Run **`install.bat`** and point it at your **`mods`** folder (or its `bin` folder: `install.bat` then installs into `mods\`). It copies:
    - `villain-wear.dll`
    - the `villain-wear-meshpatch-fur` folder (the fursuit fit, about 3.5 MB)
    - the `villain-wear-furcopies` folder (Lucia's fursuit fit, about 5.5 MB)
@@ -120,21 +120,21 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 
 **Upgrading from 0.1.9 or older:** delete the old Villain Wear `winmm.dll` from `bin\`, so the mod doesn't load twice. `install.bat` checks it by SHA-256 and offers to remove it. It never touches another mod's `winmm.dll`.
 
-**Older launcher without a `mods\` loader:** rename `villain-wear.dll` to `winmm.dll` in `bin\`, or to `villain-wear.asi` in your ASI loader's `plugins\` folder.
+**No `mods\` loader:** rename `villain-wear.dll` to `winmm.dll` in `bin\`, or to `villain-wear.asi` in your ASI loader's `plugins\` folder.
 
-### Linux (PengVIn)
-PengVIn already offers Villain Wear in its Launcher's **Mods** tab. The drop-in update gets you the newest version before PengVIn ships it. It needs an x86-64-v2 CPU and glibc 2.35 or newer (Ubuntu 22.04, Fedora 36, Arch and newer).
+### Linux
+Villain Wear may already be listed in the **Mods** tab. The drop-in update gets you the newest version sooner. It needs an x86-64-v2 CPU and glibc 2.35 or newer (Ubuntu 22.04, Fedora 36, Arch and newer).
 
 1. Close the title.
 2. Open your mods folder: the one set in `~/.config/PengVIn/config.toml` (`[title] mods = ...`), or `~/.local/share/PengVIn/mods`. Delete its `villain-wear` folder if there is one. Your saved looks and settings are stored elsewhere and are kept.
    Then extract the archive there. If the archive has an `install.sh` (v0.2.3-beta.7 and older), run that instead: it does this step for you.
-3. In the PengVIn Launcher's **Mods** tab, switch Villain Wear on if it isn't on yet.
+3. In the **Mods** tab, switch Villain Wear on if it isn't on yet.
 4. Start the title and press **`F5`**, or hold **`RB`** and then press **`D-pad Left`**, to open or close Villain Wear.
 
-PengVIn updates leave the drop-in alone. To go back to the Villain Wear PengVIn builds itself, delete `<mods>/villain-wear` and switch it on again in the **Mods** tab.
+Other updates leave the drop-in alone. To go back to the built-in Villain Wear, delete `<mods>/villain-wear` and switch it on again in the **Mods** tab.
 
 ## Controls
-- **Open or close:** `F3` on Windows, `F5` on Linux (`F3` is PengVIn's performance overlay there; rebind it in **Pause > Settings > PengVIn > Mods**), or hold **`RB`** first and then press **`D-pad Left`**. The order matters, so the vehicle radio (`D-pad Left` + `RB`) is never interrupted.
+- **Open or close:** `F3` on Windows, `F5` on Linux (`F3` is the performance overlay there; rebind it in the mod settings of the **Pause** menu), or hold **`RB`** first and then press **`D-pad Left`**. The order matters, so the vehicle radio (`D-pad Left` + `RB`) is never interrupted.
 - **Mouse:**
   - Hovering a card previews it, a click keeps it, and a held click combines it.
   - A right click or `Esc` reverts, and `[` / `]` undo and redo.
@@ -147,14 +147,14 @@ PengVIn updates leave the drop-in alone. To go back to the Villain Wear PengVIn 
 - **Animation wheel (optional):** set `anim_wheel_mode = standalone` in `villain-wear-render.txt`. The default chord is `LB` + `D-pad Up`: hold the first button, then press the second.
 
 ## Optional NSFWear add-on
-- Get the **[latest NSFWear release](https://github.com/Villain-GH/NSFWear/releases/latest)**: `nsfwear.dll` on Windows (beside `villain-wear.dll` in `mods\`), or the `NSFWear` folder in your PengVIn mods folder. It adds the NSFW tab, bare body layers, genital cards, presets, strip rules and adult animations; Villain Wear's Settings get an **NSFW content** on/off row while it is installed.
+- Get the **[latest NSFWear release](https://github.com/Villain-GH/NSFWear/releases/latest)**: `nsfwear.dll` on Windows (beside `villain-wear.dll` in `mods\`), or the `NSFWear` folder in your Linux mods folder. It adds the NSFW tab, bare body layers, genital cards, presets, strip rules and adult animations; Villain Wear's Settings get an **NSFW content** on/off row while it is installed.
 - **To stay 100% SFW:** delete `nsfwear.dll` (or the `NSFWear` folder).
-- The texture customizers (areola, vulva lips, penis tone) need PengVIn's texture hook, so they are off on Windows.
+- The texture customizers (areola, vulva lips, penis tone) work on Linux only.
 
 ## Troubleshooting
 - **Windows Defender or SmartScreen blocks the DLL:** add your `mods\` folder to the Windows Security exclusions. Before extracting, right-click the zip, choose **Properties** and tick **Unblock**. You can check the hashes against `SHA256SUMS.txt`.
 - **Something doesn't work:** run **`diagnose.bat`** in `mods\`. It writes `villain-wear-diag.txt` with hashes, the Zone.Identifier check, sibling mods and VISE, your config and the end of `villain-wear.log`. Post that file in Discord.
-- **Linux:** check the mod's status in the PengVIn Launcher's **Mods** tab and its log in `<mods>/.pengvin/logs/villain-wear.log`.
+- **Linux:** check the mod's status in the **Mods** tab and its log in `<mods>/.pengvin/logs/villain-wear.log`.
 - **Fursuits look like the stock male fit:** check that `villain-wear-meshpatch-fur\index.tsv` is in `mods\` (on Linux: `<mods>/villain-wear/villain-wear-meshpatch-fur/index.tsv`). `villain-wear.log` lists what it loaded at start (`mesh_patch: ... patch(es) indexed`).
 
 ## Self-contained
@@ -167,7 +167,7 @@ The full Rust source tree (`mods/villain-wear`, `crates/pengvin-mod`, `Cargo.tom
 
 | Archive | Builds | How it was established |
 |---|---|---|
-| `villain-wear-0.2.1-linux-source.tar.gz` | `libvillain_wear.so` (Linux, PengVIn) | Taken from the commit the binary was built from. Rebuilt in the original build directory, that commit gives a byte-identical `.so`. |
+| `villain-wear-0.2.1-linux-source.tar.gz` | `libvillain_wear.so` (Linux) | Taken from the commit the binary was built from. Rebuilt in the original build directory, that commit gives a byte-identical `.so`. |
 | `villain-wear-0.2.1-windows-source-build-verified-snapshot.tar.gz` | `villain-wear.dll` (Windows) | A **build-verified source snapshot**: no archive was kept when the DLL was built, so the tree was put back together after the release and rebuilt. The rebuild differs from the released DLL in 12 bytes only, all in the link timestamp and PDB GUID fields. |
 
 Each archive has a `PROVENANCE.txt` (what it is, how it was checked, build environment, known gaps), build instructions, a script to compare your own build with the released binary, `LICENSE` and the third-party license texts. Check the archives against `SHA256SUMS-source.txt` on the release. Local file paths in tests, developer tools and comments were removed for publication; `PROVENANCE.txt` lists each edit.
