@@ -31,7 +31,7 @@ jobs:
 
   build:
     runs-on: ubuntu-latest
-    # Debian 12 keeps the .so's glibc requirement low for PengVIn users on older distros.
+    # Debian 12 keeps the .so's glibc requirement low for players on older distros.
     container: rust:1.100.1-bookworm
     env:
       # Replaces target-cpu=native from .cargo/config.toml, so the .so also runs on older PCs.
@@ -83,15 +83,15 @@ jobs:
           (cd mods/villain-wear && cp -r mod.toml icon.svg README.md NOTICE.md NOTICE-Z-ROX.md release-render.txt \
             villain-wear-furcopies villain-wear-meshpatch-fur "$GITHUB_WORKSPACE/dist/villain-wear/")
           cd dist
-          tar --sort=name --owner=0 --group=0 --numeric-owner -czf "Villain-Wear-v$VERSION-PengVIn.tar.gz" villain-wear
+          tar --sort=name --owner=0 --group=0 --numeric-owner -czf "Villain-Wear-v$VERSION-Linux.tar.gz" villain-wear
           rm -r villain-wear
-          sha256sum ./*.tar.gz | tee SHA256SUMS-PengVIn.txt
+          sha256sum ./*.tar.gz | tee SHA256SUMS-Linux.txt
 
       - name: Check the archive
         run: |
           python3 - <<'PY'
           import os, sys, tarfile
-          with tarfile.open(f"dist/Villain-Wear-v{os.environ['VERSION']}-PengVIn.tar.gz") as tar:
+          with tarfile.open(f"dist/Villain-Wear-v{os.environ['VERSION']}-Linux.tar.gz") as tar:
               files = tar.getmembers()
           wrong = [f.name for f in files if not (f.isfile() or f.isdir()) or f.uid or f.gid or f.uname or f.gname]
           if wrong:
@@ -103,11 +103,11 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: villain-wear-pengvin
+          name: villain-wear-linux
           path: dist/*
 
   release:
-    # A v* tag makes a draft release with the PengVIn archive. Add the Windows files and the notes, then publish.
+    # A v* tag makes a draft release with the Linux archive. Add the Windows files and the notes, then publish.
     if: github.ref_type == 'tag'
     needs: [test, build]
     runs-on: ubuntu-latest
@@ -117,7 +117,7 @@ jobs:
       attestations: write
     env:
       GH_TOKEN: ${{ github.token }}
-      ASSET: Villain-Wear-${{ github.ref_name }}-PengVIn.tar.gz
+      ASSET: Villain-Wear-${{ github.ref_name }}-Linux.tar.gz
     steps:
       - name: The tag has no release yet
         run: |
@@ -128,7 +128,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: villain-wear-pengvin
+          name: villain-wear-linux
           path: dist
 
       - name: Attest where the archive was built
@@ -140,7 +140,7 @@ jobs:
         run: |
           kind=()
           if [[ "$GITHUB_REF_NAME" == *-* ]]; then kind=(--prerelease); fi
-          gh release create "$GITHUB_REF_NAME" "dist/$ASSET" dist/SHA256SUMS-PengVIn.txt --repo "$GITHUB_REPOSITORY" \
+          gh release create "$GITHUB_REF_NAME" "dist/$ASSET" dist/SHA256SUMS-Linux.txt --repo "$GITHUB_REPOSITORY" \
             --draft --verify-tag "${kind[@]}" --title "Villain Wear $GITHUB_REF_NAME" --notes "(write before publishing)"
 
       - name: Values for the GTAHub entry

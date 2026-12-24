@@ -39,7 +39,7 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 | System | File |
 |---|---|
 | Windows | `Villain-Wear-v<version>.zip` |
-| Linux | `Villain-Wear-v<version>-PengVIn.tar.gz` |
+| Linux | `Villain-Wear-v<version>-Linux.tar.gz` |
 
 **Author:** Villain ([Villain-GH](https://github.com/Villain-GH))
 **License:** GNU General Public License v3.0 or later (`GPL-3.0-or-later`)

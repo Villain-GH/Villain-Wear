@@ -18,9 +18,9 @@ Source revision
                  the same versions, so that builds with --locked work.
 
 Binaries this corresponds to (GitHub release v0.2.3-rc.4 of Villain-GH/Villain-Wear)
-  Linux   Villain-Wear-v0.2.3-rc.4-PengVIn.tar.gz : villain-wear/libvillain_wear.so
+  Linux   Villain-Wear-v0.2.3-rc.4-Linux.tar.gz : villain-wear/libvillain_wear.so
           Built from the tag by .github/workflows/ci.yml, x86-64-v2. Its checksum is in the release's
-          SHA256SUMS-PengVIn.txt, and `gh attestation verify` shows where it was built.
+          SHA256SUMS-Linux.txt, and `gh attestation verify` shows where it was built.
   Windows Villain-Wear-v0.2.3-rc.4.zip : villain-wear.dll (also attached on its own)
           sha256 9fbb27e37a75efded729cb8c54bcc2c6a27be3b4e84b947a4a0c3c0177ab2e0d
           Built from the commit with mods/villain-wear/windows/build.sh (output cac_menu.dll,
