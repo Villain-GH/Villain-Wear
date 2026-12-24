@@ -1,6 +1,6 @@
 @echo off
 setlocal enabledelayedexpansion
-echo === Villain Wear Diagnostic Collector (Vodka / Windows) ===
+echo === Villain Wear Diagnostic Collector (Windows) ===
 echo.
 
 set "TARGET=%~1"
@@ -20,7 +20,7 @@ if "%TARGET%"=="" (
     ) else if exist "%~dp0larp.exe" (
         set "TARGET=%~dp0"
     ) else (
-        set /p "TARGET=Enter your launcher mods folder (where villain-wear.dll lives): "
+        set /p "TARGET=Enter your mods folder (where villain-wear.dll lives): "
     )
 )
 set "TARGET=%TARGET:"=%"
@@ -41,7 +41,7 @@ for %%P in ("%TARGET%\..") do (
 
 set "OUT=%TARGET%\villain-wear-diag.txt"
 > "%OUT%" (
-    echo === Villain Wear Vodka Diagnostic Report ===
+    echo === Villain Wear Diagnostic Report ===
     echo Date: %DATE% %TIME%
     ver
     echo Target: %TARGET%
@@ -126,7 +126,7 @@ set "OUT=%TARGET%\villain-wear-diag.txt"
     ) else (
         echo   NO LOG FOUND. villain-wear.dll never loaded!
         echo   Check Windows Security / Defender Protection History, add "%TARGET%" to Exclusions,
-        echo   and make sure villain-wear.dll is in your launcher's mods\ folder.
+        echo   and make sure villain-wear.dll is in your mods\ folder.
     )
 )
 

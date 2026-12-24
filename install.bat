@@ -1,11 +1,11 @@
 @echo off
 setlocal enabledelayedexpansion
-echo === Villain Wear Drop-In Installer (VODKA / Tequila / LARP / Jaxe) ===
+echo === Villain Wear Drop-In Installer (Windows) ===
 echo Author: Villain (https://github.com/Villain-GH) - GPL-3.0-or-later
 echo.
 
 set "TARGET=%~1"
-if "%TARGET%"=="" set /p "TARGET=Enter your launcher mods folder (or bin folder where vodka.exe / tequila.exe / larp.exe lives): "
+if "%TARGET%"=="" set /p "TARGET=Enter your mods folder (or the bin folder it is in): "
 set "TARGET=%TARGET:"=%"
 if "%TARGET:~-1%"=="\" set "TARGET=%TARGET:~0,-1%"
 
