@@ -142,6 +142,8 @@ struct Ui {
     menu_visible: Vec<u32>,
     menu_look: Vec<u32>,
     lists: (Vec<u32>, Vec<u32>),
+    /// Pieces about to be put on without the menu (`note_needed`), taken by the next tick.
+    needed: Vec<u32>,
 }
 
 static STATE: OnceLock<Mutex<State>> = OnceLock::new();
@@ -310,6 +312,26 @@ pub fn note_look(items: impl IntoIterator<Item = u32>) {
     }
 }
 
+/// Any thread: pieces about to be put on the player by a load or a put-back. Their packs are asked for with the menu
+/// closed too (`note_look` counts only while it is open), and stay `DROP_MS` after the last note.
+pub fn note_needed(items: impl IntoIterator<Item = u32>) {
+    if !ON.load(Relaxed) {
+        return;
+    }
+    let o = owners();
+    if let Ok(mut s) = ui().lock() {
+        for i in items.into_iter().filter(|i| o.contains_key(i)) {
+            if !s.needed.contains(&i) {
+                s.needed.push(i);
+            }
+        }
+    }
+}
+
+fn take_needed() -> Vec<u32> {
+    ui().lock().map(|mut u| std::mem::take(&mut u.needed)).unwrap_or_default()
+}
+
 /// The menu's lists: (items whose owner is loading, items whose owner was refused), sorted.
 pub fn ui_lists() -> (Vec<u32>, Vec<u32>) {
     ui().lock().map(|u| u.lists.clone()).unwrap_or_default()
@@ -459,7 +481,7 @@ pub fn tick() {
             COVER_KNOWN.store(false, Relaxed);
         }
     }
-    for i in player_worn(b) {
+    for i in player_worn(b).into_iter().chain(take_needed()) {
         if let Some(ow) = o.get(&i) {
             if need_hold(i) {
                 acts.extend(s.table.want(ow.key, i, now));
@@ -952,4 +974,16 @@ const PARLOR_COVER: [u32; 2] = [crate::probe_logic::PARLOR_BRA, crate::probe_log
 pub fn parlor_cover_known() -> bool {
     let b = base();
     b != 0 && PARLOR_COVER.iter().all(|&i| known(b, i))
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn hair_from_another_character_asks_for_its_pack_with_the_menu_closed() {
+        const KARIMS_HAIR: u32 = 0x7b48_6ede;
+        assert!(super::any_loading(&[KARIMS_HAIR]), "not in: it is waited for");
+        super::note_needed([KARIMS_HAIR, 1, KARIMS_HAIR]);
+        assert_eq!(super::take_needed(), [KARIMS_HAIR], "once, and only a piece with an owner");
+        assert!(super::take_needed().is_empty());
+    }
 }

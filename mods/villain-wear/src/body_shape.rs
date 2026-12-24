@@ -620,8 +620,8 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
                     bp::Decision::Write => {
                         let _ = set_param(base, c.store, id, want);
                     }
+                    // for this double only: a scene that animates it says nothing about the player's own body
                     bp::Decision::LetGo => {
-                        model_let_go_add(p.model, id);
                         note_with("clone_let_go", || format!("ped={:#x} id={id:#010x}", c.ped));
                     }
                     bp::Decision::InSync | bp::Decision::Skip => {}

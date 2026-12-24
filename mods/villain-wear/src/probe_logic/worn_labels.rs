@@ -49,8 +49,17 @@ pub fn is_model_anatomy_piece(item: u32) -> bool {
 /// Owner 12-13 (hair did not go on Mandy; her bikini changed for a tattoo): a piece no catalog or body table knows
 /// gets the catalog category of the slot it is worn in (the stand-in's worn list, else a slot learned from people).
 pub fn worn_piece_category(item: u32) -> Option<String> {
-    let slot = COPY_SLOTS.try_lock().ok().and_then(|g| g.iter().find(|p| p.0 == item).map(|p| p.1)).or_else(|| crate::people_slots::learned_slot(item))?;
-    worn_slot_category(slot).map(str::to_string)
+    worn_slot_category(known_slot(item)?).map(str::to_string)
+}
+
+/// The slot `item` was seen worn in: the stand-in's worn list, else a slot learned from people.
+pub fn known_slot(item: u32) -> Option<u32> {
+    COPY_SLOTS.try_lock().ok().and_then(|g| g.iter().find(|p| p.0 == item).map(|p| p.1)).or_else(|| crate::people_slots::learned_slot(item))
+}
+
+/// Eyelashes (+alt, proxy) and lashes, as in `appearance_logic::PERSON_CATS`.
+pub fn is_lash_slot(slot: u32) -> bool {
+    matches!(slot, 0xde72_533b | 0x9fa9_b61d | 0xdd78_6bf7 | 0x83a6_64e7)
 }
 
 pub fn worn_slot_category(slot: u32) -> Option<&'static str> {

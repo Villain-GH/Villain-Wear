@@ -832,7 +832,7 @@ pub fn queue_apply_when_ready(
     if why != crate::restore_points::WHY_RESTORE {
         crate::restore_points::snapshot(lead);
     }
-    crate::pack_hold::note_look(items.iter().copied());
+    crate::pack_hold::note_needed(items.iter().copied());
     if items.is_empty() || !crate::pack_hold::any_loading(&items) {
         // a newer look wins: an older one still waiting for its packs must not land on top of it later
         if let Ok(mut g) = pending_slot().lock() {

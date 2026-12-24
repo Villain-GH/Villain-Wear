@@ -113,6 +113,8 @@ pub struct Watch {
     /// The kept piece a title's choice took the place of, per slot: back when the choice was only a try-on.
     under: Vec<(u32, (u32, u32))>,
     put_back: u8,
+    /// Pieces the last dress was seen to put on, besides clothes: one missing at the next look was dropped by the title.
+    put_on: Vec<u32>,
 }
 
 impl Watch {
@@ -121,9 +123,11 @@ impl Watch {
         *self = Watch { key, title, ..Default::default() };
     }
 
-    /// Villain Wear dressed the player: the next look is where changes count from.
-    pub fn dressed(&mut self, own_choice: bool) {
+    /// Villain Wear dressed the player in the kept look: the next look is where changes count from. `put_on`: the pieces
+    /// besides clothes read back as worn.
+    pub fn dressed(&mut self, own_choice: bool, put_on: Vec<u32>) {
         (self.seen, self.next) = (None, None);
+        self.put_on = put_on;
         if own_choice {
             self.under.clear();
             self.put_back = 0;
@@ -135,6 +139,11 @@ impl Watch {
     pub fn see(&mut self, kept: &mut Vec<(u32, u32)>, now: Vec<Seen>, story: bool, var_of: &mut dyn FnMut(u32) -> u32) -> Change {
         let mut out = Change::default();
         let Some(seen) = self.seen.as_ref() else {
+            let dropped = std::mem::take(&mut self.put_on).into_iter().any(|i| kept.iter().any(|k| k.0 == i) && !now.iter().any(|s| s.item == i));
+            if dropped && self.put_back < PUT_BACKS {
+                self.put_back += 1;
+                out.put_back = true;
+            }
             self.seen = Some(now);
             return out;
         };
@@ -329,12 +338,25 @@ mod tests {
         assert_eq!(kept, vec![(INK, 1), (SHIRT, 7)]); // the clothes shown stay the player's
         // it never fights the title for good
         for _ in 0..PUT_BACKS {
-            w.dressed(false);
+            w.dressed(false, vec![INK]);
             show(&mut w, &mut kept, &[cloth(SHIRT), ink(INK)], false);
             w.put_back = PUT_BACKS;
             assert!(!show(&mut w, &mut kept, &[cloth(SHIRT), ink(SAVE_INK)], false).put_back);
         }
         assert!(kept.contains(&(INK, 1)));
+    }
+
+    #[test]
+    fn a_title_dress_right_after_ours_does_not_lose_our_makeup() {
+        let (mut w, mut kept) = start(&[SHIRT], &[cloth(SHIRT), ink(INK)]);
+        for n in 0..=PUT_BACKS {
+            w.dressed(false, vec![INK]);
+            let c = w.see(&mut kept, vec![cloth(SHIRT)], false, &mut |_| 7);
+            assert_eq!(c.put_back, n < PUT_BACKS, "never for ever");
+        }
+        assert!(kept.contains(&(INK, 1)));
+        w.dressed(true, vec![INK]);
+        assert!(!w.see(&mut kept, vec![cloth(SHIRT), ink(INK)], false, &mut |_| 7).put_back);
     }
 
     #[test]

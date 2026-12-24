@@ -483,6 +483,9 @@ pub struct HairWatch {
     /// The worn hair's slot words and its variant when they were last read.
     words: Option<[u32; 8]>,
     var: Option<u32>,
+    /// The pick is worn in a headwear variant, and was seen so under headwear.
+    tucked: bool,
+    under: bool,
 }
 
 impl HairWatch {
@@ -500,6 +503,7 @@ impl HairWatch {
         self.put_back = 0;
         (self.asked, self.missed) = (false, 0);
         (self.words, self.var) = (None, None);
+        (self.tucked, self.under) = (false, false);
     }
 
     /// The pick is about to go on at a load, over the title's `hair`.
@@ -539,6 +543,7 @@ impl HairWatch {
         };
         if hair == pick {
             self.still = self.clothes == clothes;
+            self.under |= covered;
             (self.on, self.hair, self.clothes, self.put_back) = (true, hair, clothes, 0);
             (self.asked, self.missed) = (false, 0);
             return HairSeen::Same;
@@ -578,11 +583,24 @@ impl HairWatch {
         }
         let var = read().filter(|&v| v != 0)?;
         self.words = Some(words);
-        if cac_core::styles::is_headwear_hair_var(var) {
+        self.tucked = cac_core::styles::is_headwear_hair_var(var);
+        if self.tucked {
             return None;
         }
         let last = self.var.replace(var);
         (self.still && last.is_some_and(|l| l != var)).then_some(var)
+    }
+
+    /// After `restyled`: the headwear is off and the title left the pick tucked. Said once, after a look of waiting for
+    /// the title to let it down. Hair tucked by something else (a hood) was never seen under headwear and stays.
+    pub fn left_tucked(&mut self, covered: bool) -> bool {
+        if covered || !self.still {
+            return false;
+        }
+        let left = self.tucked && self.under;
+        self.under = false;
+        self.tucked &= !left;
+        left
     }
 }
 
@@ -883,6 +901,31 @@ mod tests {
         assert_eq!(w.restyled([2; 8], || Some(6)), None, "the hat came off");
         w.see(PICK, Some(PICK), false, vec![1, 3], &hat);
         assert_eq!(w.restyled([4; 8], || Some(7)), None, "a title dress is no choice");
+    }
+
+    #[test]
+    fn hair_left_tucked_comes_down_once_the_headwear_is_off() {
+        let mask_var = cac_core::styles::MASKHAIR_ALT_VAR;
+        let look = |w: &mut HairWatch, covered: bool, clothes: &[u32], words: u32, var: u32| {
+            assert_eq!(w.see(PICK, Some(PICK), covered, clothes.to_vec(), &hat), HairSeen::Same);
+            assert_eq!(w.restyled([words; 8], || Some(var)), None);
+            w.left_tucked(covered)
+        };
+        let mut w = watched(&[1, 2]);
+        assert!(!look(&mut w, false, &[1, 2], 1, 5));
+        assert!(!look(&mut w, true, &[1, 2, HAT], 2, mask_var));
+        assert!(!look(&mut w, true, &[1, 2, HAT], 2, mask_var), "still on");
+        assert!(!look(&mut w, false, &[1, 2], 2, mask_var), "the title may let it down itself");
+        assert!(look(&mut w, false, &[1, 2], 2, mask_var));
+        assert!(!look(&mut w, false, &[1, 2], 2, mask_var), "asked for once");
+        // the title let it down
+        let mut w = watched(&[1, 2]);
+        look(&mut w, true, &[1, 2, HAT], 2, mask_var);
+        assert!(!look(&mut w, false, &[1, 2], 1, 5));
+        assert!(!look(&mut w, false, &[1, 2], 1, 5));
+        // a hood is no headwear
+        let mut w = watched(&[1, 2]);
+        assert!((0..4).all(|_| !look(&mut w, false, &[1, 3], 2, mask_var)));
     }
 
     #[test]

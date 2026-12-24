@@ -139,6 +139,8 @@ static HAIR_WATCH: Mutex<Option<wl::HairWatch>> = Mutex::new(None);
 static LIVE_HAIR_WATCH_NEXT_MS: AtomicU64 = AtomicU64::new(0);
 /// Persisted `(hair_item, hair_var)` queued by `live_hair_tick` for the next `live_worn` dress.
 static LIVE_HAIR_SWAP: Mutex<Option<(u32, u32)>> = Mutex::new(None);
+/// Since when a load waits for the pack of the picked hairstyle (ms; 0: it does not).
+static LIVE_HAIR_PACK_SINCE: AtomicU64 = AtomicU64::new(0);
 /// Cached `villain-wear-hairstyle.txt` entries: `(lead_model, hair_item, hair_var)`.
 static SAVED_HAIRSTYLES: Mutex<Option<Vec<(u64, u32, u32)>>> = Mutex::new(None);
 /// The job being started is the menu-less eye/hair/live-only dress: the live player's own worn list is its base look.
@@ -704,6 +706,17 @@ fn live_hair_tick() {
         return;
     }
     let Some(worn) = live_worn_items() else { return };
+    // another character's hair is unknown to the title until their pack is in, and it is needed again after a mask
+    crate::pack_hold::note_needed([pick.0]);
+    if !watching && !worn.contains(&pick.0) && crate::pack_hold::any_loading(&[pick.0]) {
+        let now = crate::preview_copy::now_ms();
+        let since = LIVE_HAIR_PACK_SINCE.compare_exchange(0, now, Relaxed, Relaxed).err().unwrap_or(now);
+        if now.saturating_sub(since) < crate::pack_hold_logic::WAIT_MS {
+            return;
+        }
+        crate::log(&format!("hair: the pack of {:#010x} did not load in time", pick.0));
+    }
+    LIVE_HAIR_PACK_SINCE.store(0, Relaxed);
     let hair = worn.iter().copied().find(|&i| is_hairstyle_item(i));
     let Ok(mut watch) = HAIR_WATCH.lock() else { return };
     let watch = watch.get_or_insert_with(Default::default);
@@ -727,6 +740,9 @@ fn live_hair_tick() {
             if let Some(var) = watch.restyled(words, read) {
                 save_hairstyle_for(model, Some((pick.0, var)));
                 title_dyed_hair(model == cac_core::JASON_KEY); // a hairstyle's variant is its colour
+            }
+            if watch.left_tucked(covered) {
+                put_hair_on(model, &worn, pick, "hairstyle_after_headwear");
             }
         }
         wl::HairSeen::Same => {}
@@ -757,6 +773,7 @@ pub fn forget_live_only() {
 pub fn on_save_load() {
     SAVE_LOOK_DUE.store(true, Release);
     LIVE_HAIR_DONE.store(0, Relaxed);
+    LIVE_HAIR_PACK_SINCE.store(0, Relaxed);
     KEPT_FRESH.store(true, Release);
     KEPT_DONE.store(0, Relaxed);
     KEPT_TRIES.store(0, Relaxed);
@@ -776,11 +793,25 @@ fn plain_item(item: u32) -> u32 {
 
 /// The pieces the kept look is about: everything a player can choose but the hairstyle (`HairWatch`), never the body.
 fn is_kept_piece(item: u32) -> bool {
+    kept_in_slot(item, crate::probe_logic::known_slot(item))
+}
+
+/// As `is_kept_piece`, for a piece read from a worn list with its slot: another character's eyelashes are in no catalog,
+/// only their slot tells what they are.
+fn kept_in_slot(item: u32, slot: Option<u32>) -> bool {
+    if slot.is_some_and(crate::probe_logic::is_lash_slot) && !crate::probe_logic::BASE_LASH_KITS.contains(&item) {
+        return true;
+    }
     in_catalog(item)
         && !wl::is_body(item)
         && !cac_core::outfits::LUCIA_BODY.contains(&item)
         && !crate::appearance_logic::JASON_BODY.contains(&item)
         && !is_hairstyle_item(item)
+}
+
+/// The kept pieces of a dress besides clothes (make-up, tattoos, beards), for `kl::Watch::dressed`.
+fn put_on(pairs: &[(u32, u32)]) -> Vec<u32> {
+    pairs.iter().map(|p| plain_item(p.0)).filter(|&i| is_kept_piece(i) && !is_clothing_item(i)).collect()
 }
 
 fn is_clothing_item(item: u32) -> bool {
@@ -881,7 +912,7 @@ fn kept_look_tick() {
             return;
         }
         let ids: Vec<u32> = look.pieces.iter().map(|p| p.0).collect();
-        crate::pack_hold::note_look(ids.iter().copied());
+        crate::pack_hold::note_needed(ids.iter().copied());
         if crate::pack_hold::any_loading(&ids) && looks < KEPT_WAIT_LOOKS {
             return;
         }
@@ -894,7 +925,7 @@ fn kept_look_tick() {
     let seen: Vec<kl::Seen> = slots
         .iter()
         .map(|s| kl::Seen { item: plain_item(s.item), slot: s.cat, clothing: false, addon: false, words: s.words })
-        .filter(|s| is_kept_piece(s.item))
+        .filter(|s| kept_in_slot(s.item, Some(s.slot)))
         .map(|s| kl::Seen { clothing: is_clothing_item(s.item), addon: !is_vanilla_safe(s.item), ..s })
         .collect();
     let mut vars: Option<Vec<(u32, u32)>> = None;
@@ -930,7 +961,17 @@ fn title_dyed_hair(male: bool) {
 
 /// Asks for one dress of the kept look over the worn body, head and hair; false when it is on already.
 fn put_kept_on(worn: &[u32], kept: &[(u32, u32)], story: bool, why: &str) -> bool {
-    let (look, vars) = kl::dress(worn, kept, story, &|i| is_kept_piece(plain_item(i)), &|i| is_clothing_item(plain_item(i)));
+    let cats: Vec<String> = kept
+        .iter()
+        .filter_map(|&(i, _)| match crate::catalog_category(i) {
+            // only eyelashes are kept without a catalog row; right after a start their slot is not known yet
+            None if !in_catalog(i) => Some("Lashes".to_string()),
+            c => c,
+        })
+        .collect();
+    // a brow or lash kit brings its own: with the lead's own one beside it the title refuses one of them
+    let tracked = |i: u32| is_kept_piece(plain_item(i)) || crate::probe_logic::own_face_replaced(i, &cats);
+    let (look, vars) = kl::dress(worn, kept, story, &tracked, &|i| is_clothing_item(plain_item(i)));
     let has: Vec<u32> = worn.iter().map(|&i| plain_item(i)).collect();
     if look.iter().all(|&i| has.contains(&plain_item(i))) && has.iter().all(|i| look.iter().any(|&l| plain_item(l) == *i)) {
         return false;
@@ -1415,7 +1456,11 @@ fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
         }
         if let Some((hair_item, hair_var)) = LIVE_HAIR_SWAP.lock().ok().and_then(|mut h| h.take()) {
             base_vars.insert(0, (hair_item, hair_var));
+        } else if let Some(pick) = saved_hairstyle_for(crate::coll_dress::PLAYER_MODEL.load(Relaxed)) {
+            base_vars.insert(0, pick);
         }
+        // the hair follows the headwear of this look, not that of the last look worn from the menu
+        base_vars = pl::look_style_vars_for(&look, None, &base_vars, &mut |i| crate::catalog_category(i), &crate::headwear_hair_var);
     }
     let before_worn = if whom == Who::Player { live_worn_items().unwrap_or_default() } else { Vec::new() };
     let before_hair = if whom == Who::Player && !restore && source != "live_worn" && source != "undress" {
@@ -1942,19 +1987,18 @@ fn finish(j: &mut Job, live: bool) -> bool {
                 if w.key != key {
                     w.begin(key, j.before_worn.iter().map(|&i| plain_item(i)).collect());
                 }
-                w.dressed(true);
+                w.dressed(true, put_on(&j.pairs));
             }
             keep_worn(model, &j.pairs);
             KEPT_DONE.store(key, Relaxed);
         }
     }
-    if j.whom == Who::Player && j.from_live && live {
+    // a dress for the hair alone leaves the watch as it is: what the title dropped just before is still to be noticed
+    if j.whom == Who::Player && j.kept && live {
         if let Ok(mut w) = KEPT_WATCH.lock() {
-            w.get_or_insert_with(Default::default).dressed(false);
+            w.get_or_insert_with(Default::default).dressed(false, put_on(&j.pairs));
         }
-        if j.kept {
-            KEPT_DONE.store(hair_key(j.model), Relaxed);
-        }
+        KEPT_DONE.store(hair_key(j.model), Relaxed);
     }
     if j.whom == Who::Partner && live {
         keep_worn(if j.male { cac_core::JASON_KEY } else { cac_core::LUCIA_KEY }, &j.pairs);

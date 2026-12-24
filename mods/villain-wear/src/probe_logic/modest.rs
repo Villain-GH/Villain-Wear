@@ -176,3 +176,17 @@ pub(super) fn own_face_of(cat: &str) -> &'static [u32] {
         _ => &[],
     }
 }
+
+/// Whether `item` is a lead's own brow or lash kit that a piece of one of these categories takes the place of.
+pub fn own_face_replaced(item: u32, cats: &[String]) -> bool {
+    cats.iter().any(|c| own_face_of(c).contains(&item))
+}
+
+#[cfg(test)]
+#[test]
+fn a_kept_lash_kit_takes_the_place_of_the_leads_own() {
+    let lashes = ["Lashes".to_string(), "Lipstick".to_string()];
+    assert!(BASE_LASH_KITS.iter().all(|&i| own_face_replaced(i, &lashes)));
+    assert!(!BASE_BROW_KITS.iter().any(|&i| own_face_replaced(i, &lashes)), "her own brows stay");
+    assert!(!own_face_replaced(BASE_LASH_KITS[0], &["Lipstick".to_string()]), "nothing to take their place");
+}
