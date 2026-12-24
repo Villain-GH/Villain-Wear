@@ -207,6 +207,33 @@ impl Seen {
     }
 }
 
+/// The torso and the legs among `items`.
+pub fn torso_and_legs(items: &[u32]) -> (Option<u32>, Option<u32>) {
+    let last = |want: Place| items.iter().copied().filter(|&i| i != 0 && place(i) == want).last();
+    (last(Place::Upper), last(Place::Lower))
+}
+
+fn part_at(parts: &[Part], want: Place) -> Option<u32> {
+    parts.iter().find(|p| p.place == want).map(|p| p.item)
+}
+
+/// The torso and legs that belong to a lead's own head.
+pub fn own_body_of_head(head: u32) -> Option<(u32, Option<u32>)> {
+    let own = [&LUCIA[..], &JASON[..]].into_iter().find(|t| part_at(t, Place::Head) == Some(head))?;
+    Some((part_at(own, Place::Upper)?, part_at(own, Place::Lower)))
+}
+
+/// Whether `torso` is a lead's own.
+pub fn is_leads_torso(torso: u32) -> bool {
+    own_legs_of_torso(torso).is_some()
+}
+
+/// The legs of the lead whose torso this is.
+pub fn own_legs_of_torso(torso: u32) -> Option<u32> {
+    let own = [&LUCIA[..], &JASON[..]].into_iter().find(|t| part_at(t, Place::Upper) == Some(torso))?;
+    part_at(own, Place::Lower)
+}
+
 fn identity_piece(parts: &[Part], item: u32) -> bool {
     parts.iter().any(|p| p.item == item && p.place != Place::Hair && p.place != Place::Colour)
 }

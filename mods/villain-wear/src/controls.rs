@@ -130,7 +130,7 @@ impl ControlsApi for DllControls {
         let Some(look) = crate::saved_looks::load_quick_outfit(lead) else {
             return Err("no outfit is saved yet".into());
         };
-        let own = crate::outfits_logic::own_pieces(crate::coll_dress::PLAYER_MODEL.load(std::sync::atomic::Ordering::Relaxed));
+        let own = crate::saved_looks::own_for(crate::coll_dress::PLAYER_MODEL.load(std::sync::atomic::Ordering::Relaxed), &look);
         let (items, vars) = crate::saved_looks::split_look_pieces(&look, &own);
         if items.is_empty() {
             return Err("saved outfit has no pieces".into());

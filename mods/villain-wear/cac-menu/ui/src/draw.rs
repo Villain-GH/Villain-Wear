@@ -1195,6 +1195,7 @@ impl App {
             Swatch::Unknown(_) => STEEL_HI,
         };
         let plate = card_plate(r);
+        let thumb = thumb_d(plate);
         g.rrect_grad(plate, RADIUS - 3.0, STEEL.mix(main, 0.30).faded(fade), GRAPHITE.mix(main, 0.12).faded(fade));
         let (pcx, pcy) = (plate.x + plate.w / 2.0, plate.y + plate.h / 2.0);
         // a game-native capture of exactly this variation on the loaded body wins over any atlas picture (findings/CI);
@@ -1231,7 +1232,7 @@ impl App {
                 } else if let Some(win) = if self.tab == Tab::Hair && p.kind == ImageKind::GarmentIcon && !p.head_framed { head_window(p.img.view()) } else { None } {
                     // a cut-out hair capture (owner 12-13): the same head-and-hair window on every card, scaled to fill
                     // the plate; everything below the chin falls outside it, so no card keeps shoulders or a top
-                    let rl = (plate.h / 2.0 - 2.0).min(THUMB_D * 0.62);
+                    let rl = (plate.h / 2.0 - 2.0).min(thumb * 0.62);
                     g.circle(pcx, pcy, rl, main.mix(Color::rgb(0xFFFFFF), 0.35).faded(0.34 * fade));
                     let k = (plate.w / win.w).min(plate.h / win.h);
                     let img = p.img.view();
@@ -1239,7 +1240,7 @@ impl App {
                     image_in_rrect(g, img, dst, plate, RADIUS - 3.0, white);
                 } else {
                     // the light stays inside the plate (its radius bounded by the plate's half height)
-                    let rl = (plate.h / 2.0 - 2.0).min(THUMB_D * 0.62);
+                    let rl = (plate.h / 2.0 - 2.0).min(thumb * 0.62);
                     g.circle(pcx, pcy, rl, main.mix(Color::rgb(0xFFFFFF), 0.35).faded(0.34 * fade));
                     g.circle(pcx, pcy, rl * 0.7, main.mix(Color::rgb(0xFFFFFF), 0.45).faded(0.26 * fade));
                     // a shape-only render keeps its silhouette and takes the label's single plain colour as a tint (a
@@ -1250,7 +1251,7 @@ impl App {
                     } else {
                         None
                     };
-                    let pic_rect = fit_in(p.img.view(), Rect::new(pcx - THUMB_D / 2.0, pcy - THUMB_D / 2.0, THUMB_D, THUMB_D));
+                    let pic_rect = fit_in(p.img.view(), Rect::new(pcx - thumb / 2.0, pcy - thumb / 2.0, thumb, thumb));
                     g.image(p.img.view(), pic_rect, tint.unwrap_or(Color::rgb(0xFFFFFF)).faded(fade));
                     // the untinted layer (a shoe's sock) over the tinted shape: same size and fit, never tinted
                     if let Some(sock) = p.sock.as_ref() {
@@ -1359,7 +1360,9 @@ impl App {
             g.rrect(tr, 9.0, Color::rgba(0, (190.0 * fade) as u8));
             g.text_in(note, tr, size, Weight::Semibold, MIST.faded(fade), Align::Center);
         }
-        let name_r = Rect::new(r.x + 16.0, r.y + CARD_NAME_Y, r.w - 32.0, 52.0);
+        // the text sits under the plate, whose height follows the cards per row
+        let text_y = r.y + card_drop(r);
+        let name_r = Rect::new(r.x + 16.0, text_y + CARD_NAME_Y, r.w - 32.0, 52.0);
         g.paragraph(&model.name, name_r, T_BODY, Weight::Semibold, IVORY.faded(fade), 2);
         let line = |g: &mut Gfx, y: f32, text: &str, c: Color, w: Weight| {
             g.text_in(text, Rect::new(r.x + 16.0, y, r.w - 32.0, 22.0), T_CAPTION, w, c, Align::Left);
@@ -1367,9 +1370,9 @@ impl App {
         let n = model.items.len();
         if let Some(note) = model.note.as_deref() {
             // an outfit card: how many pieces (or why none is listed), then its top pieces by name
-            line(g, r.y + CARD_META_Y, note, MIST.faded(fade.max(0.8)), Weight::Regular);
+            line(g, text_y + CARD_META_Y, note, MIST.faded(fade.max(0.8)), Weight::Regular);
             if !model.variants[0].is_empty() {
-                line(g, r.y + CARD_LABEL_Y, &model.variants[0], IVORY.faded(0.92), Weight::Regular);
+                line(g, text_y + CARD_LABEL_Y, &model.variants[0], IVORY.faded(0.92), Weight::Regular);
             }
         } else if n > 1 {
             // the count, the chip row (hover tries a variation, click keeps it), and the name of the one shown
@@ -1378,7 +1381,7 @@ impl App {
                 Some((_, place)) => format!("{place}  \u{b7}  {}", variation_summary(model)),
                 None => variation_summary(model),
             };
-            line(g, r.y + CARD_META_Y, &summary, MIST.faded(fade.max(0.8)), Weight::Regular);
+            line(g, text_y + CARD_META_Y, &summary, MIST.faded(fade.max(0.8)), Weight::Regular);
             let eq = self.equipped_variant(m);
             let hov = match self.hit {
                 Hit::CardChip(i, v) if i == idx => Some(v),
@@ -1410,7 +1413,7 @@ impl App {
                 // subtle affordance on hovered/focused multi-variation cards so clicking to open swatches is discoverable (M05)
                 let text = "Swatches \u{25be}";
                 let pw = g.text_w(text, T_CAPTION - 3.0, Weight::Semibold) + 14.0;
-                let pr = Rect::new(r.right() - CARD_CHIP_X - pw, r.y + CARD_META_Y - 1.0, pw, 18.0);
+                let pr = Rect::new(r.right() - CARD_CHIP_X - pw, text_y + CARD_META_Y - 1.0, pw, 18.0);
                 g.rrect(pr, 9.0, STEEL_HI.mix(MIST, 0.14).faded(fade));
                 g.text_in(text, pr, T_CAPTION - 3.0, Weight::Semibold, IVORY.faded(fade), Align::Center);
             }
@@ -1420,16 +1423,16 @@ impl App {
                 None => label,
             };
             if fits {
-                line(g, r.y + CARD_LABEL_Y, &label, IVORY.faded(0.92), Weight::Regular);
+                line(g, text_y + CARD_LABEL_Y, &label, IVORY.faded(0.92), Weight::Regular);
             } else {
-                line(g, r.y + CARD_LABEL_Y, "Made for the other body", WARNING, Weight::Regular);
+                line(g, text_y + CARD_LABEL_Y, "Made for the other body", WARNING, Weight::Regular);
             }
         } else {
             let label = if model.variants[0].is_empty() { model.category.clone() } else { model.variants[0].clone() };
             // a single version with wear styles says so (its strip opens on the card)
             let n_styles = self.styles_ref(model.items[0]).len();
             let meta = if n_styles > 1 { format!("One version, {n_styles} styles") } else { "One version".to_string() };
-            line(g, r.y + CARD_META_Y, &meta, MIST.faded(fade.max(0.8)), Weight::Regular);
+            line(g, text_y + CARD_META_Y, &meta, MIST.faded(fade.max(0.8)), Weight::Regular);
             let style = self.card_style(m, model.items[0]);
             let label = match (&style, model.variants[0].is_empty()) {
                 (Some(st), true) => st.clone(),
@@ -1437,13 +1440,13 @@ impl App {
                 (None, _) => label,
             };
             if !model.variants[0].is_empty() {
-                let (cx, cy) = (r.x + CARD_CHIP_X + CARD_CHIP_D / 2.0, r.y + CARD_CHIP_Y);
+                let (cx, cy) = (r.x + CARD_CHIP_X + CARD_CHIP_D / 2.0, text_y + CARD_CHIP_Y);
                 self.item_chip(g, cx, cy, CARD_CHIP_D / 2.0, model.items[0], &swatch_of(&model.variants[0], model.kinds[0], 0), fade);
             }
             if !fits {
-                line(g, r.y + CARD_LABEL_Y, "Made for the other body", WARNING, Weight::Regular);
+                line(g, text_y + CARD_LABEL_Y, "Made for the other body", WARNING, Weight::Regular);
             } else if !model.variants[0].is_empty() || style.is_some() {
-                line(g, r.y + CARD_LABEL_Y, &label, IVORY.faded(0.92), Weight::Regular);
+                line(g, text_y + CARD_LABEL_Y, &label, IVORY.faded(0.92), Weight::Regular);
             }
         }
         if let Some((_, zr)) = self.geo.card_zones.iter().find(|(i, _)| *i == idx) {

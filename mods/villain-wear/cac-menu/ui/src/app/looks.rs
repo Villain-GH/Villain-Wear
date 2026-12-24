@@ -521,8 +521,8 @@ impl App {
     pub fn card_picture_rect(&self, idx: usize) -> Option<Rect> {
         self.geo.cards.iter().find(|(i, _)| *i == idx).map(|(_, r)| {
             let p = card_plate(*r);
-            let s = self.scale;
-            Rect::new((p.x + (p.w - THUMB_D) / 2.0) * s, (p.y + (p.h - THUMB_D) / 2.0) * s, THUMB_D * s, THUMB_D * s)
+            let (s, d) = (self.scale, thumb_d(p));
+            Rect::new((p.x + (p.w - d) / 2.0) * s, (p.y + (p.h - d) / 2.0) * s, d * s, d * s)
         })
     }
 

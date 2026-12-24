@@ -1365,7 +1365,7 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
         let save_look = if crate::preview_copy::TARGET_MODEL.load(Relaxed) == 0 { crate::player_wear::save_look() } else { None };
         presenter.app_mut().set_save_look(save_look, crate::player_wear::save_look_reads());
         if let Some(look) = presenter.app_mut().take_applied_look() {
-            let own = crate::outfits_logic::own_pieces(crate::outfits::edited_model());
+            let own = crate::saved_looks::own_for(crate::outfits::edited_model(), &look);
             let (items, vars) = crate::saved_looks::split_look_pieces(&look, &own);
             let lead = presenter.app().edited_body();
             // Full reset's preview: the outfit only, body and the rest change on Wear

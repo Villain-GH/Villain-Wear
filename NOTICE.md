@@ -47,6 +47,8 @@ All modules of Villain Wear — including `src/section_cam.rs` — are licensed 
   prologues from **KLVS and Z-ROX** (Modmee, GPL-3.0-or-later; `dressgate.inc`); "Look N" numbering and the story outfit
   read from **Kerosene** (MIT, Copyright 2026 ACDevkit and the Kerosene contributors); story-outfit native hashes from
   **VISE** (MIT, Copyright 2026 letilav0).
+- Skin match (`src/skin_match_logic.rs`): port of Modmee 0.41.1 and 0.42.0 `body_presets.inc` and its measured skin colours,
+  `male_colours.inc` (**KLVS and Z-ROX**, Modmee, GPL-3.0-or-later).
 - To wardrobe (`src/wardrobe_save.rs`, `src/wardrobe_save_logic.rs`): port of Modmee 0.41.1 `wardrobesave.inc` (**KLVS and Z-ROX**,
   GPL-3.0-or-later): the ten slot keys, the free-slot rule, the three writes with a read-back after each; native hashes from
   **VISE** (MIT, Copyright 2026 letilav0).

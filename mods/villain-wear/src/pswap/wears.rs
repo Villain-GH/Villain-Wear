@@ -1960,6 +1960,23 @@ fn face_key(index: usize) -> u64 {
     }
 }
 
+/// The items of every whole look read this session with `item` in it (`skin_match_logic`: whose head this is): the looks of
+/// the characters picked for the leads first, since an outfit the title put together can hold two people's pieces. None:
+/// the looks are in use, ask again.
+pub(crate) fn looks_with(item: u32) -> Option<Vec<Vec<u32>>> {
+    let seen = PIECES_SEEN.try_lock().ok()?;
+    let own: Vec<(u32, u32)> = LEADS
+        .iter()
+        .flat_map(|l| [&l.look, &l.own_look])
+        .map(|l| l.load(Relaxed))
+        .filter(|&l| l != 0)
+        .filter_map(|l| Some((mem::u32(l)?, mem::u32(l + 4)?)))
+        .collect();
+    let mut found: Vec<_> = seen.iter().filter_map(|(k, p)| Some((!own.contains(k), *k, p.as_ref()?))).filter(|(_, _, p)| p.iter().any(|x| x.0 == item)).collect();
+    found.sort_unstable_by_key(|f| (f.0, f.1));
+    Some(found.into_iter().map(|(_, _, p)| p.iter().map(|x| x.0).collect()).collect())
+}
+
 /// [`crate::story_body_logic::right_face`] for lead `index`, from what is known of the heads the leads wear.
 pub(crate) fn right_face(pieces: &mut Vec<(u32, u32)>, index: usize) -> bool {
     let base = crate::preview_copy::base();

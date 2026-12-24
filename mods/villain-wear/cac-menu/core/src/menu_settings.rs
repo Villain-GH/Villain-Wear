@@ -71,10 +71,13 @@ pub const EXPERIMENTAL_SLIDERS: usize = 24;
 pub const FUR_ANGER: usize = 25;
 /// Random look rule for accessories (glasses, jewelry, watches, gloves, bags).
 pub const RANDOM_ACCESSORIES: usize = 26;
-pub const COUNT: usize = 27;
+/// How many cards the item browser shows side by side.
+pub const CARDS_PER_ROW: usize = 27;
+pub const COUNT: usize = 28;
 /// A lead's fighting moves with the character's body: theirs own, the other lead's, or the character's.
 const MOVES: Kind = Kind::Range { min: 0.0, max: 2.0, step: 1.0, unit: "", labels: &["Own", "Other lead's", "Character's"] };
 
+const PER_ROW: Kind = Kind::Range { min: 3.0, max: 5.0, step: 1.0, unit: "", labels: &["3 wide", "4 wide", "5 wide"] };
 const RULE: Kind = Kind::Range { min: 0.0, max: 2.0, step: 1.0, unit: "", labels: &["Random", "Always keep", "Never change"] };
 const PERCENT: Kind = Kind::Range { min: 0.0, max: 100.0, step: 10.0, unit: "%", labels: &[] };
 /// Fur hostility, kept as the 0..=100 % anger the reactions scale by, in five named levels.
@@ -117,6 +120,7 @@ pub const DEFS: [Def; COUNT] = [
     Def { key: "experimental_sliders", label: "Experimental sliders", help: "Body sliders reach further; sizes below 0.80x show only in the menu preview, fully dressed", kind: Kind::Toggle, default: 0.0 },
     Def { key: "furry_hostility_anger", label: "Fur hostility", help: "How people and police react when they see you in fur", kind: FUR_LEVELS, default: 25.0 },
     Def { key: "random_accessories", label: "Random look: accessories", help: "Always keep: worn accessories stay (random ones if none). Never change: left alone", kind: RULE, default: 0.0 },
+    Def { key: "cards_per_row", label: "Cards per row", help: "Fewer, larger cards or more, smaller ones", kind: PER_ROW, default: 4.0 },
 ];
 
 /// What a Random look does with one group of categories.

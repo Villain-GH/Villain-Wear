@@ -843,7 +843,8 @@ struct LeadState {
     wore_this_session: bool,
 }
 
-/// The card's plate: the garment's picture area across the top of the card (design units, inset `CARD_PLATE_INSET`).
+/// The height of the card's plate at four cards per row: the garment's picture area across the top of the card (design
+/// units, inset `CARD_PLATE_INSET`). Wider or narrower cards keep its shape (`card_h`).
 pub const CARD_PLATE_H: f32 = 140.0;
 pub const CARD_PLATE_INSET: f32 = 8.0;
 /// How far the text and chips sit below where they were before the plate (the plate replaced a 58-unit glyph row).
@@ -856,12 +857,12 @@ const WEAR_ROWS_ALL: usize = 12;
 const CARD_SHIFT: f32 = CARD_PLATE_H + 2.0 * CARD_PLATE_INSET - 58.0;
 /// Width of a top bar button shrunk to its icon on a narrow screen (its tooltip names it).
 pub(crate) const ICON_BTN_W: f32 = 56.0;
-/// Clothing card height (design units) and its variation chip row (UI-SPEC 4).
+/// Clothing card height at four cards per row (design units) and its variation chip row (UI-SPEC 4).
 pub const CARD_H: f32 = 196.0 + CARD_SHIFT;
 pub const CARD_CHIP_D: f32 = 24.0;
 /// The band under the grid that holds the note about generated garment previews (only when the atlas has renders).
 pub const RENDER_NOTE_H: f32 = 24.0;
-/// The card picture (a baked item thumbnail): a square centred in the plate.
+/// The card picture (a baked item thumbnail) at four cards per row: a square centred in the plate (`thumb_d`).
 pub const THUMB_D: f32 = CARD_PLATE_H - 16.0;
 /// Category art (a grey game icon for the whole category), centred on the plate's medallion.
 pub const CAT_ART_D: f32 = 48.0;
@@ -870,20 +871,47 @@ pub const CARD_MEDALLION_R: f32 = 40.0;
 pub const CARD_CHIP_STEP: f32 = 30.0;
 pub const CARD_CHIP_X: f32 = 16.0;
 pub const CARD_CHIP_Y: f32 = 150.0 + CARD_SHIFT;
-/// Where a card's lines of text start (design units from the card's top): name, summary, variation name.
+/// Where a card's lines of text start (design units from the card's top, plus `card_drop`): name, summary, variation name.
 pub const CARD_NAME_Y: f32 = 58.0 + CARD_SHIFT;
 pub const CARD_META_Y: f32 = 112.0 + CARD_SHIFT;
 pub const CARD_LABEL_Y: f32 = 170.0 + CARD_SHIFT;
 
 /// A card's plate (design units) for the card rect `r`.
 pub fn card_plate(r: Rect) -> Rect {
-    Rect::new(r.x + CARD_PLATE_INSET, r.y + CARD_PLATE_INSET, r.w - 2.0 * CARD_PLATE_INSET, CARD_PLATE_H)
+    Rect::new(r.x + CARD_PLATE_INSET, r.y + CARD_PLATE_INSET, r.w - 2.0 * CARD_PLATE_INSET, (CARD_PLATE_H + card_drop(r)).max(0.0))
+}
+
+/// How much taller (or shorter) the plate of the card `r` is than at four cards per row: its text and chips sit that much
+/// lower.
+pub(crate) fn card_drop(r: Rect) -> f32 {
+    r.h - CARD_H
+}
+
+/// The side of the picture square in a card's plate.
+pub fn thumb_d(plate: Rect) -> f32 {
+    plate.h - (CARD_PLATE_H - THUMB_D)
+}
+
+/// How many clothing cards go side by side in a grid `iw` units wide when the player asked for `wanted` of them. A narrow
+/// panel holds one fewer than asked, never fewer than three.
+pub(crate) fn cards_per_row(iw: f32, gap: f32, wanted: usize) -> usize {
+    let min_w = if wanted > 4 { MIN_CARD_W_DENSE } else { MIN_CARD_W };
+    if iw >= wanted as f32 * min_w + (wanted as f32 - 1.0) * gap { wanted } else { (wanted - 1).max(3) }
+}
+
+/// The height of a clothing card `w` units wide in a grid `iw` wide: the plate keeps the shape it has at four per row, the
+/// text below it keeps its size.
+pub(crate) fn card_h(iw: f32, gap: f32, w: f32, wanted: usize) -> f32 {
+    let four = (iw - 3.0 * gap) / 4.0;
+    if wanted == 4 { CARD_H } else { CARD_H + CARD_PLATE_H * (w / four - 1.0) }
 }
 const CARD_CHIP_MORE_W: f32 = 44.0;
 /// The browser's search box height and a category chip's text inset (compact UI, owner 12-11: 56 and 18 before).
 pub const SEARCH_H: f32 = 48.0;
 /// The narrowest a clothing card gets before the grid keeps one column fewer.
 pub const MIN_CARD_W: f32 = 196.0;
+/// The same at five cards per row, which the player asks for.
+const MIN_CARD_W_DENSE: f32 = 150.0;
 /// Maximum saved look slots per character model (Lucia / Jason).
 pub const MAX_LOOKS_PER_LEAD: usize = 16;
 /// Most saved looks the Looks screen lists (scrolled with `page_scrollbar`).

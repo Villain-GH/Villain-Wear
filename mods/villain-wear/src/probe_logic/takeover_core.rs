@@ -568,7 +568,9 @@ impl Takeover {
                     if !is_model_anatomy && !(is_eye && !look_has_eye) {
                         continue;
                     }
-                    if whole && is_model_anatomy && own.contains(&b) {
+                    // (also a lead's own body, or one of the same place, under another character's whole one)
+                    let replaced = || own.contains(&b) || crate::story_body_logic::is_anatomy(b) || slot_of(b).is_some_and(|s| items.iter().any(|&i| slot_of(i) == Some(s)));
+                    if whole && is_model_anatomy && replaced() {
                         continue;
                     }
                     items.push(b);

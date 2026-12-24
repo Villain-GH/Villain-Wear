@@ -116,6 +116,8 @@ mod item_tables_logic;
 #[allow(dead_code)]
 #[path = "../../src/skin_tone_logic.rs"]
 mod skin_tone_logic;
+#[path = "../../src/skin_match_logic.rs"]
+mod skin_match_logic;
 #[path = "../../src/walk_style.rs"]
 mod walk_style;
 #[path = "../../src/body_presets.rs"]

@@ -14,7 +14,7 @@ pub const KNOWN_KEYS: &[&str] = &[
     "card_capture_ignore_input", "card_capture_only", "card_capture_order", "card_capture_prefetch",
     "card_capture_retake", "card_capture_retake_since", "card_capture_salon", "card_capture_session",
     "card_capture_settle_ms", "card_capture_skip", "card_capture_slow_time_scale", "card_capture_stream_check",
-    "card_capture_target", "character_hooks", "clean_key", "compare_key", "dress_gate", "experimental_sliders", "eye_tint_scope",
+    "card_capture_target", "cards_per_row", "character_hooks", "clean_key", "compare_key", "dress_gate", "experimental_sliders", "eye_tint_scope",
     "face_sculpt", "focus_key", "frame_hook", "frame_work", "fur_capture", "fur_copies", "furry_aggro",
     "furry_aggro_radius_m", "furry_aggro_source", "furry_aggro_task", "furry_hostility", "furry_hostility_anger", "furry_hostility_armed",
     "furry_hostility_npc", "furry_hostility_npc_radius_m", "furry_hostility_police",

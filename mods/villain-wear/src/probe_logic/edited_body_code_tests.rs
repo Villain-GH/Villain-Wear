@@ -453,6 +453,15 @@ fn takeover_apply_look_preserves_current_model_anatomy_and_applies_look_outfit_h
     assert!(!t.baseline().contains(&CUR_BODY));
     assert!(t.baseline().contains(&CUR_EYES), "a look with no eyes keeps the copy's");
 
+    // Hakuna 12-24: Mandy's whole saved outfit on Lucia (`saved_looks::own_for` names only the look's pieces): her head
+    // came with Lucia's body. The body worn now comes off whole.
+    t.baseline = vec![CUR_HEAD, CUR_BODY, CUR_EYES, CUR_SHIRT];
+    push_apply_look(vec![OTHER_HEAD, OTHER_BODY, LOOK_SHIRT], Vec::new(), vec![OTHER_HEAD, OTHER_BODY, LOOK_SHIRT]);
+    let _ = TAKEOVER_CMDS.try_lock().map(|mut q| q.clear());
+    t.command(TakeoverCmd::ApplyLook, None, &mut noop);
+    assert!(t.baseline().contains(&OTHER_HEAD) && t.baseline().contains(&OTHER_BODY));
+    assert!(!t.baseline().contains(&CUR_HEAD) && !t.baseline().contains(&CUR_BODY), "no body of two people");
+
     set_copy_slots(Vec::new());
 }
 

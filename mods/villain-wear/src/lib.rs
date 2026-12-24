@@ -72,6 +72,7 @@ mod face_sculpt;
 mod hair_colour;
 mod skin_tone;
 mod skin_tone_logic;
+mod skin_match_logic;
 mod walk_style;
 mod body_presets;
 mod strand_zones_logic;

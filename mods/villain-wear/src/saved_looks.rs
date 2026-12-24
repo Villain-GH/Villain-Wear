@@ -373,7 +373,7 @@ fn restore_file(lead: Gender) -> &'static str {
 
 /// Puts `look` on the played lead (as the studio's Put on now).
 pub fn put_on_look(lead: Gender, look: Appearance, why: &'static str) -> Result<(), String> {
-    let own = crate::outfits_logic::own_pieces(crate::coll_dress::PLAYER_MODEL.load(Relaxed));
+    let own = own_for(crate::coll_dress::PLAYER_MODEL.load(Relaxed), &look);
     let (items, vars) = split_look_pieces(&look, &own);
     if items.is_empty() {
         return Err("restore point has no pieces".into());
@@ -474,6 +474,20 @@ pub fn set_aside_quick_outfit(lead: Gender) {
     let idx = lead_index(lead);
     QUICK_COUNT[idx].store(0, Relaxed);
     QUICK_LOADED[idx].store(true, Relaxed);
+}
+
+/// The body pieces `look` may put on the ped of `model`: that model's own, and for a lead the whole body the look was saved
+/// with (its torso is in it): the lead wore it, as another character. Mandy's saved outfit used to put her head on Lucia's
+/// body, because only the body pieces whose slot was known were left out (Hakuna 12-24).
+pub fn own_for(model: u64, look: &Appearance) -> Vec<u32> {
+    let mut own = crate::outfits_logic::own_pieces(model);
+    if model == cac_core::LUCIA_KEY || model == cac_core::JASON_KEY {
+        let items: Vec<u32> = look.outfit.pieces().iter().map(|p| p.item).collect();
+        if crate::story_body_logic::torso_and_legs(&items).0.is_some() {
+            own.extend(items);
+        }
+    }
+    own
 }
 
 /// Splits an `Appearance`'s outfit pieces into `(items, vars)` while stripping mock `BASE_PIECES`, zeros, and model anatomy
@@ -971,9 +985,11 @@ pub fn tick() {
     if !s.leads[idx].due(now, crate::player_wear::ready) {
         return;
     }
-    let own = crate::outfits_logic::own_pieces(crate::coll_dress::PLAYER_MODEL.load(Relaxed));
-    let outfit = load_quick_outfit(lead).map(|look| (split_look_pieces(&look, &own), look));
-    let Some(((items, vars), look)) = outfit.filter(|((items, _), _)| !items.is_empty()) else {
+    let outfit = load_quick_outfit(lead).map(|look| {
+        let own = own_for(crate::coll_dress::PLAYER_MODEL.load(Relaxed), &look);
+        (split_look_pieces(&look, &own), own, look)
+    });
+    let Some(((items, vars), own, look)) = outfit.filter(|((items, _), ..)| !items.is_empty()) else {
         s.leads[idx].over = true;
         return;
     };

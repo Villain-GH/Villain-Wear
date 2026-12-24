@@ -523,16 +523,18 @@ impl App {
         let note_band = if !swatch_mode && self.thumbs.as_deref().is_some_and(|a| a.has_renders()) { RENDER_NOTE_H } else { 0.0 };
         let bottom = g.panel.bottom() - PAD - note_band;
         let gap = 12.0;
-        // a 4th card column when the (grown) panel has room for cards at least MIN_CARD_W wide (owner 12-11)
-        let wide = iw >= 4.0 * MIN_CARD_W + 3.0 * gap;
-        let (cols, card_h) = if swatch_mode { (if wide { 5 } else { 4 }, 150.0) } else { (if wide { 4 } else { 3 }, CARD_H) };
+        // the columns the player asked for (Settings, Cards per row; four by default) when the (grown) panel has room for
+        // cards that wide (owner 12-11); colour tiles are smaller and go one more to a row
+        let wanted = cac_core::menu_settings::snapshot().0.get(cac_core::menu_settings::CARDS_PER_ROW).round() as usize;
+        let cols = cards_per_row(iw, gap, wanted) + usize::from(swatch_mode);
         // the open card's variations, inline under the card's row (opened by click or A, see `open_strip`)
         let strip_m = self.strip_for.filter(|&m| m < self.models.len() && self.opens_strip(m));
         let strip_idx = strip_m.and_then(|m| self.results.iter().position(|&x| x == m));
         g.grid = Rect::new(x0, y, iw, (bottom - y).max(0.0));
         g.cols = cols;
-        g.card_h = card_h;
         let card_w = (iw - gap * (cols as f32 - 1.0)) / cols as f32;
+        let card_h = if swatch_mode { 150.0 } else { card_h(iw, gap, card_w, wanted) };
+        g.card_h = card_h;
         let rows = self.results.len().div_ceil(cols);
         // the Style row of the shown variation (findings/CS-wear-styles.md), under the colours and patterns
         let style_item = strip_m.and_then(|m| self.style_row_item(m));
@@ -640,7 +642,7 @@ impl App {
         };
         if has_zones {
             let h = if n < 2 && !has_single_chip { 34.0 } else { 30.0 };
-            let zr = Rect::new(r.right() - 12.0 - zone_w, r.y + CARD_CHIP_Y - h / 2.0, zone_w, h);
+            let zr = Rect::new(r.right() - 12.0 - zone_w, r.y + card_drop(r) + CARD_CHIP_Y - h / 2.0, zone_w, h);
             g.card_zones.push((idx, zr));
         }
         if n < 2 {
@@ -662,7 +664,7 @@ impl App {
         };
         let want = vis.iter().position(|&v| v == want_v).unwrap_or(0);
         let start = if want >= fit { want + 1 - fit } else { 0 };
-        let cy = r.y + CARD_CHIP_Y;
+        let cy = r.y + card_drop(r) + CARD_CHIP_Y;
         for (k, &v) in vis[start..(start + fit).min(vn)].iter().enumerate() {
             g.card_chips.push((idx, v, Rect::new(r.x + CARD_CHIP_X + k as f32 * CARD_CHIP_STEP, cy - CARD_CHIP_D / 2.0, CARD_CHIP_D, CARD_CHIP_D)));
         }

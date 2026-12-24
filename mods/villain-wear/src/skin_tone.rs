@@ -853,7 +853,10 @@ struct St {
     off: bool,
     model: u64,
     last_rev: u64,
-    wanted: HashMap<u64, (i32, i32)>,
+    wanted: HashMap<u64, sk::Values>,
+    /// The leads' skin match: the head and body it was worked out for, and the zone amounts.
+    matched: HashMap<u64, (Vec<u32>, [i32; 3])>,
+    match_at: u64,
     limits: sl::Limits,
     next_at: u64,
     busy_until: u64,
@@ -870,6 +873,8 @@ static ST: Mutex<Option<St>> = Mutex::new(None);
 const INSTALL_TRIES: u32 = 5;
 const INSTALL_RETRY_MS: u64 = 3_000;
 const CHECK_MS: u64 = 2_000;
+/// How often the leads' worn head and body are read for the skin match (a memory read; nothing is built while they stay).
+const MATCH_MS: u64 = 500;
 static RELOAD: AtomicBool = AtomicBool::new(false);
 /// The menu was opened: set up our presets and the hook now, so the first tone picked applies without a pause.
 static PREPARE: AtomicBool = AtomicBool::new(false);
@@ -878,11 +883,54 @@ fn model_of(ped: usize) -> Option<u64> {
     crate::mem::u64(rd(ped + PED_RECORD)? + REC_MODEL_KEY).filter(|k| *k != 0)
 }
 
-fn load(model: u64) {
-    let (v, bad) = crate::beside(&sk::file_name(model))
+fn read_file(model: u64) -> (sk::Values, usize) {
+    crate::beside(&sk::file_name(model))
         .and_then(|p| std::fs::read_to_string(p).ok())
         .filter(|t| t.len() < 64 * 1024)
-        .map_or((sk::Values::default(), 0), |t| sk::from_text(&t));
+        .map_or((sk::Values::default(), 0), |t| sk::from_text(&t))
+}
+
+const HEAD_SLOTS: [u32; 3] = [0x378A_D10C, 0xC43C_D230, 0x6132_6BC9];
+
+/// Works out the skin match of each lead from what they wear now (`target`: the ped edited or played, before another of
+/// the same model). Match sliders set by hand win (`want_of`).
+fn match_leads(base: usize, st: &mut St, target: usize) {
+    let peds = crate::preview_copy::live_peds_with_models(base);
+    for model in [cac_core::LUCIA_KEY, cac_core::JASON_KEY] {
+        let of_model = || peds.iter().filter(|p| p.1 == model).map(|p| p.0);
+        let Some(ped) = of_model().find(|p| *p == target).or_else(|| of_model().next()) else { continue };
+        let values = *st.wanted.entry(model).or_insert_with(|| read_file(model).0);
+        let r = crate::probe_logic::read_ped(&crate::live::ProcMem, base, ped);
+        let Some(worn) = r.meta.and_then(|m| crate::probe_logic::read_worn(&crate::live::ProcMem, m).ok()).map(|w| w.0) else { continue };
+        let head = worn.iter().find(|w| HEAD_SLOTS.contains(&w.cat)).map_or(0, |w| w.item);
+        let items: Vec<u32> = worn.iter().map(|w| w.item).collect();
+        let (upper, lower) = crate::story_body_logic::torso_and_legs(&items);
+        if head == 0 || upper.is_none() {
+            continue; // between two outfits, or not a body this can tell: what it was stays
+        }
+        let Some(looks) = crate::pswap::wears::looks_with(head) else { continue };
+        let seen = vec![head, upper.unwrap_or(0), lower.unwrap_or(0), values.direction() as u32, values.gain() as u32, looks.len() as u32];
+        if st.matched.get(&model).is_some_and(|m| m.0 == seen) {
+            continue;
+        }
+        let z = crate::skin_match_logic::amounts(&items, head, &looks, values.direction() == 2, values.gain());
+        if st.matched.get(&model).map_or([0; 3], |m| m.1) != z {
+            note("match", &format!("model {model:#x} head {head:08x} torso {:08x} legs {:08x}: head {:+}, upper body {:+}, lower body {:+}", seen[1], seen[2], z[0], z[1], z[2]));
+            st.dirty_at = Some(crate::preview_copy::now_ms());
+        }
+        st.matched.insert(model, (seen, z));
+    }
+}
+
+/// The tone pair and the zone amounts the sorter gets for `model`.
+fn want_of(st: &St, model: u64, v: &sk::Values) -> (i32, i32) {
+    let own = v.zones() != [0; 3];
+    let zones = if own { v.effective_zones() } else { st.matched.get(&model).map_or([0; 3], |m| m.1) };
+    (sl::pair(v.tone(), v.warmth()), sl::zpack(zones))
+}
+
+fn load(model: u64) {
+    let (v, bad) = read_file(model);
     let mut g = sk::lock();
     g.values = v;
     g.rev += 1;
@@ -1053,6 +1101,8 @@ pub fn tick() {
         model: 0,
         last_rev: u64::MAX,
         wanted: HashMap::new(),
+        matched: HashMap::new(),
+        match_at: 0,
         limits: sl::Limits::default(),
         next_at: 0,
         busy_until: 0,
@@ -1106,10 +1156,14 @@ pub fn tick() {
     if rev != st.last_rev {
         st.last_rev = rev;
         st.dirty_at = Some(now);
-        let want = (sl::pair(values.tone(), values.warmth()), sl::zpack(values.effective_zones()));
-        st.wanted.insert(model, want);
+        st.wanted.insert(model, values);
     }
-    let any = st.wanted.values().any(|w| *w != (0, 0));
+    if now >= st.match_at {
+        st.match_at = now + MATCH_MS;
+        match_leads(base, st, target);
+    }
+    let wants: HashMap<u64, (i32, i32)> = st.wanted.iter().map(|(m, v)| (*m, want_of(st, *m, v))).collect();
+    let any = wants.values().any(|w| *w != (0, 0));
     // the menu being open counts too: the setup costs the script thread a moment, better on opening than on the first pick
     if (any || PREPARE.load(Relaxed)) && !HOOKED.load(Acquire) {
         if let Err(why) = install(base) {
@@ -1149,7 +1203,7 @@ pub fn tick() {
             }
         }
     }
-    for (m, (pct, zones)) in &st.wanted {
+    for (m, (pct, zones)) in &wants {
         who_set(*m, *pct, *zones);
     }
     // builds: quickly while the tone is being changed, now and then otherwise (a person built since, a new one)
@@ -1162,7 +1216,7 @@ pub fn tick() {
     let secs = now as f64 / 1000.0;
     // Single pass over the shared ped pool scan (Modmee `sk_each_ped`), matching wanted models in O(1).
     for (ent, m) in crate::preview_copy::live_peds_with_models(base) {
-        let Some(&(pct, zones)) = st.wanted.get(&m) else { continue };
+        let Some(&(pct, zones)) = wants.get(&m) else { continue };
         let r = apply(base, &bl, &mut st.limits, ent, m, pct, zones, secs);
         if matches!(r, Res::Done | Res::Moved | Res::Wait | Res::Busy | Res::NoTex) {
             st.busy_until = 0;
