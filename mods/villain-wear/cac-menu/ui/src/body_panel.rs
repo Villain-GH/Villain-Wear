@@ -57,20 +57,29 @@ enum Row {
     Skin(usize),
     /// The gait slider of the preview character (`walk_style = on`; Modmee animation_preview.inc, locked move blend).
     Gait,
-    /// The body presets (`body_presets = on`; Modmee body_presets.inc, KLVS and Z-ROX): the chips, then two buttons.
+    /// The body presets (`body_presets = on`; Modmee body_presets.inc, KLVS and Z-ROX): the chips, then one line of
+    /// buttons (`PRESET_BTNS`).
     Presets,
-    PresetSave,
-    PresetDelete,
+    PresetBtns,
 }
 
-/// The four blocks of the Body page, in order.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum PresetBtn {
+    Save,
+    Rename,
+    Delete,
+}
+
+const PRESET_BTNS: [PresetBtn; 3] = [PresetBtn::Save, PresetBtn::Rename, PresetBtn::Delete];
+
+/// The blocks of the Body page, in order.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum Sect {
+    Presets,
     Overall,
     Upper,
     Lower,
     Bounce,
-    Presets,
 }
 
 impl Sect {
@@ -146,7 +155,18 @@ fn rows(part: Part) -> Vec<Row> {
         }
         return v;
     }
-    let mut v = vec![Row::Section(Sect::Overall), Row::Size];
+    let mut v = Vec::new();
+    {
+        let p = ps::lock();
+        if p.enabled {
+            v.push(Row::Section(Sect::Presets));
+            if !p.list.is_empty() {
+                v.push(Row::Presets);
+            }
+            v.push(Row::PresetBtns);
+        }
+    }
+    v.extend([Row::Section(Sect::Overall), Row::Size]);
     if fit_live() {
         v.push(Row::FitnessHead);
         v.extend((0..fit::CTLS.len()).map(Row::Fitness));
@@ -168,13 +188,6 @@ fn rows(part: Part) -> Vec<Row> {
     }
     if wk::lock().enabled {
         v.push(Row::Gait);
-    }
-    if ps::lock().enabled {
-        v.push(Row::Section(Sect::Presets));
-        if !ps::lock().list.is_empty() {
-            v.push(Row::Presets);
-        }
-        v.extend([Row::PresetSave, Row::PresetDelete]);
     }
     v
 }
@@ -230,7 +243,7 @@ impl View {
             Row::Bounce(i) => (jg::lock().values.0[i], jg::JG_CTLS[i].lo, jg::JG_CTLS[i].hi),
             Row::Skin(i) => (sk::lock().values.0[i], sk::SK_CTLS[i].lo, sk::SK_CTLS[i].hi),
             Row::Gait => (f32::from(wk::lock().gait), 0.0, f32::from(wk::GAIT_MAX)),
-            Row::Section(_) | Row::Head(_) | Row::FitnessHead | Row::Swatches | Row::Presets | Row::PresetSave | Row::PresetDelete => (0.0, 0.0, 1.0),
+            Row::Section(_) | Row::Head(_) | Row::FitnessHead | Row::Swatches | Row::Presets | Row::PresetBtns => (0.0, 0.0, 1.0),
         }
     }
     /// The row's "own" value: size its own, fitness its loaded rank, bounce its default, sliders 0.
@@ -279,16 +292,11 @@ fn walk_live() -> bool {
     g.enabled && g.ready
 }
 
-/// A body preset is put on: the sliders take its choices.
-fn apply_preset(i: usize) {
-    if let Some(ov) = ps::ui_pick(i) {
-        shared::ui_apply(&ov);
-    }
-}
-
-fn save_preset() {
-    let ov = shared::lock().ov.clone();
-    ps::ui_save(&ov);
+/// The preset buttons of their line, `PRESET_BTNS` in order.
+fn preset_btn_rects(row: Rect) -> [Rect; 3] {
+    let gap = 14.0;
+    let w = ((row.w - 2.0 * gap) / 3.0).min(300.0);
+    [0.0, 1.0, 2.0].map(|i| Rect::new(row.x + i * (w + gap), row.y + 8.0, w, ROW_H - 16.0))
 }
 
 /// The preset chips of the presets row, `PRESET_COLS` to a line.
@@ -305,7 +313,7 @@ fn row_live(r: Row) -> bool {
         Row::Fitness(_) => fit_live(),
         Row::Size | Row::Slider(_) => shared::available(),
         Row::Gait => walk_live(),
-        Row::Presets | Row::PresetSave | Row::PresetDelete => ps::lock().enabled && shared::available(),
+        Row::Presets | Row::PresetBtns => ps::lock().enabled && shared::available(),
         Row::Section(_) | Row::Head(_) | Row::FitnessHead => false,
     }
 }
@@ -317,6 +325,12 @@ pub struct BodyPanel {
     drag: Option<Row>,
     /// Pad / keyboard focus: index into `focus_list()`.
     focus: usize,
+    /// The preset button the pad is on (`PRESET_BTNS`).
+    btn: usize,
+    /// The name being typed for the selected preset (Rename, or one just saved); None when not naming.
+    naming: Option<String>,
+    /// Delete was pressed once for this preset: the next press removes it.
+    confirm_delete: Option<usize>,
 }
 
 /// The rows the pad can stop on: `None` = the Reset all button, then Size and the sliders.
@@ -346,6 +360,73 @@ impl BodyPanel {
     /// The Skin tab's panel (swatches and the skin sliders).
     pub fn skin() -> BodyPanel {
         BodyPanel { part: Part::Skin, ..BodyPanel::default() }
+    }
+
+    /// A preset's name is being typed: the keys are its letters.
+    pub fn typing(&self) -> bool {
+        self.naming.is_some()
+    }
+
+    /// Drops a name being typed (the preset keeps the one it has).
+    pub fn stop_typing(&mut self) {
+        self.naming = None;
+    }
+
+    /// This frame's input while a name is typed: Enter or a click elsewhere keeps it, Esc drops it.
+    pub fn type_name(&mut self, typed: &str, keys: &[Key], click: bool) {
+        let Some(buf) = self.naming.as_mut() else { return };
+        for c in typed.chars().filter(|c| !c.is_control()) {
+            if buf.chars().count() < ps::MAX_NAME {
+                buf.push(c);
+            }
+        }
+        let mut keep = click.then_some(true);
+        for k in keys {
+            match k {
+                Key::Backspace => {
+                    buf.pop();
+                }
+                Key::Accept => keep = Some(true),
+                Key::Back => keep = Some(false),
+                _ => {}
+            }
+        }
+        if let (Some(keep), Some(name)) = (keep, keep.and_then(|_| self.naming.take())) {
+            if keep {
+                ps::ui_rename(&name);
+            }
+        }
+    }
+
+    fn apply_preset(&mut self, i: usize) {
+        self.confirm_delete = None;
+        ps::ui_apply(i);
+    }
+
+    fn press_preset(&mut self, b: PresetBtn) {
+        let sure = self.confirm_delete.take();
+        let sel = {
+            let g = ps::lock();
+            g.sel.and_then(|i| g.list.get(i).map(|p| (i, p.name.clone())))
+        };
+        match (b, sel) {
+            // the new one has a name already ("Preset 1"): typing gives it another
+            (PresetBtn::Save, _) => {
+                if ps::ui_save() {
+                    self.naming = Some(String::new());
+                }
+            }
+            (PresetBtn::Rename, Some((_, name))) => self.naming = Some(name),
+            (PresetBtn::Delete, Some((i, _))) if sure == Some(i) => {
+                ps::ui_delete();
+            }
+            (PresetBtn::Delete, Some((i, _))) => self.confirm_delete = Some(i),
+            _ => {}
+        }
+        // the chips come or go with the first and the last preset: the focus stays on the buttons
+        if let Some(i) = focus_list(self.part).iter().position(|r| *r == Some(Row::PresetBtns)) {
+            self.focus = i;
+        }
     }
 
     pub fn clear_drag(&mut self) {
@@ -412,6 +493,11 @@ impl BodyPanel {
             Key::Up => self.focus = self.focus.saturating_sub(1),
             Key::Down => self.focus = (self.focus + 1).min(list.len() - 1),
             Key::Left | Key::Right => {
+                if list[self.focus] == Some(Row::PresetBtns) {
+                    self.btn = if k == Key::Right { (self.btn + 1).min(PRESET_BTNS.len() - 1) } else { self.btn.saturating_sub(1) };
+                    self.scroll_to_focus(view);
+                    return true;
+                }
                 if let (Some(r), true) = (list[self.focus], shared::available() || matches!(list[self.focus], Some(Row::Bounce(_) | Row::Fitness(_) | Row::Skin(_) | Row::Swatches | Row::Gait | Row::Presets))) {
                     if r == Row::Presets {
                         let g = ps::lock();
@@ -419,7 +505,7 @@ impl BodyPanel {
                         drop(g);
                         let to = (at + if k == Key::Right { 1 } else { -1 }).clamp(0, n - 1);
                         if n > 0 {
-                            apply_preset(to as usize);
+                            self.apply_preset(to as usize);
                         }
                         self.scroll_to_focus(view);
                         return true;
@@ -446,13 +532,10 @@ impl BodyPanel {
                 Some(Row::Presets) => {
                     let at = ps::lock().sel;
                     if let Some(i) = at {
-                        apply_preset(i);
+                        self.apply_preset(i);
                     }
                 }
-                Some(Row::PresetSave) => save_preset(),
-                Some(Row::PresetDelete) => {
-                    ps::ui_delete();
-                }
+                Some(Row::PresetBtns) => self.press_preset(PRESET_BTNS[self.btn]),
                 Some(r) => Self::put(r, None),
             },
             _ => return false,
@@ -508,7 +591,10 @@ impl BodyPanel {
             }
             match r {
                 Row::Section(sc) => {
-                    g.text(sc.label(), rect.x, rect.y + 40.0, T_SECTION, Weight::Semibold, CHAMPAGNE);
+                    g.text(sc.label(), rect.x, rect.y + 30.0, T_SECTION, Weight::Semibold, CHAMPAGNE);
+                    if sc == Sect::Presets {
+                        g.text_in("Add a character's body in the Character tab, under Models", Rect::new(rect.x + 180.0, rect.y + 30.0, (rect.w - 180.0).max(1.0), 28.0), T_CAPTION, Weight::Regular, MIST_DIM, Align::Right);
+                    }
                     g.line(rect.x, rect.bottom() - 6.0, rect.right(), rect.bottom() - 6.0, 1.0, STEEL);
                 }
                 Row::Head(gr) => {
@@ -528,20 +614,34 @@ impl BodyPanel {
                         if sel == Some(i) {
                             g.stroke(chip.inset(-3.0), RADIUS + 3.0, 3.0, CHAMPAGNE_HI);
                         }
-                        g.text_in(n, chip, T_BODY - 2.0, Weight::Regular, if sel == Some(i) { IVORY } else { MIST }, Align::Center);
+                        match &self.naming {
+                            Some(t) if sel == Some(i) => {
+                                let t = if t.is_empty() { "Type a name|".to_string() } else { format!("{t}|") };
+                                g.text_in(&t, chip, T_BODY - 2.0, Weight::Regular, CHAMPAGNE, Align::Center);
+                            }
+                            _ => g.text_in(n, chip, T_BODY - 2.0, Weight::Regular, if sel == Some(i) { IVORY } else { MIST }, Align::Center),
+                        }
                     }
                     if focus == Some(Some(r)) {
                         g.stroke(rect.inset(-3.0), RADIUS, 3.0, CHAMPAGNE_HI);
                     }
                 }
-                Row::PresetSave | Row::PresetDelete => {
-                    let live = row_live(r);
-                    let b = Rect::new(rect.x, rect.y + 8.0, 420.0_f32.min(rect.w), ROW_H - 16.0);
-                    g.rrect(b, RADIUS, STEEL_HI);
-                    let t = if r == Row::PresetSave { "Save current body as preset" } else { "Delete selected preset" };
-                    g.text_in(t, b, T_BODY, Weight::Semibold, if live { IVORY } else { MIST_DIM }, Align::Center);
-                    if focus == Some(Some(r)) {
-                        g.stroke(b.inset(-3.0), RADIUS, 3.0, CHAMPAGNE_HI);
+                Row::PresetBtns => {
+                    let (sel, full) = {
+                        let p = ps::lock();
+                        (p.sel.is_some(), p.list.len() >= ps::MAX_PRESETS)
+                    };
+                    for (i, (b, at)) in PRESET_BTNS.into_iter().zip(preset_btn_rects(rect)).enumerate() {
+                        let (t, live) = match b {
+                            PresetBtn::Save => (if full { "Presets full" } else { "Save this body" }, !full),
+                            PresetBtn::Rename => ("Rename", sel),
+                            PresetBtn::Delete => (if self.confirm_delete.is_some() { "Confirm" } else { "Delete" }, sel),
+                        };
+                        g.rrect(at, RADIUS, STEEL_HI);
+                        g.text_in(t, at, T_BODY, Weight::Semibold, if live && row_live(r) { IVORY } else { MIST_DIM }, Align::Center);
+                        if focus == Some(Some(r)) && self.btn == i {
+                            g.stroke(at.inset(-3.0), RADIUS, 3.0, CHAMPAGNE_HI);
+                        }
                     }
                 }
                 Row::Swatches => {
@@ -585,7 +685,7 @@ impl BodyPanel {
             Row::Bounce(i) => bounce_label(i).to_string(),
             Row::Skin(i) => nice(sk::SK_CTLS[i].label),
             Row::Gait => "Preview gait".to_string(),
-            Row::Section(_) | Row::Head(_) | Row::FitnessHead | Row::Swatches | Row::Presets | Row::PresetSave | Row::PresetDelete => return,
+            Row::Section(_) | Row::Head(_) | Row::FitnessHead | Row::Swatches | Row::Presets | Row::PresetBtns => return,
         };
         let live = match r {
             Row::Bounce(_) => jg::lock().enabled,
@@ -673,16 +773,15 @@ impl BodyPanel {
                         Row::Presets => {
                             let n = ps::lock().list.len();
                             if let Some(i) = preset_rects(rect, n).iter().position(|c| c.contains(mx, my)) {
-                                apply_preset(i);
+                                self.apply_preset(i);
                             }
                             break;
                         }
-                        Row::PresetSave => {
-                            save_preset();
-                            break;
-                        }
-                        Row::PresetDelete => {
-                            ps::ui_delete();
+                        Row::PresetBtns => {
+                            if let Some(i) = preset_btn_rects(rect).iter().position(|c| c.contains(mx, my)) {
+                                self.btn = i;
+                                self.press_preset(PRESET_BTNS[i]);
+                            }
                             break;
                         }
                         _ => {}
@@ -746,7 +845,7 @@ impl BodyPanel {
             Row::Gait => {
                 wk::ui_gait(pos.unwrap_or(0.0));
             }
-            Row::Section(_) | Row::Head(_) | Row::FitnessHead | Row::Swatches | Row::Presets | Row::PresetSave | Row::PresetDelete => {}
+            Row::Section(_) | Row::Head(_) | Row::FitnessHead | Row::Swatches | Row::Presets | Row::PresetBtns => {}
         }
     }
 }

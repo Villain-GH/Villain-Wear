@@ -29,6 +29,8 @@ pub enum BrowserAction {
     Apply { key: u64, mechanism: Mechanism, protagonist: Protagonist },
     /// Restore the current protagonist's own model and the look from before the first change.
     SwitchBack,
+    /// The selected character's own body becomes a body preset (Body tab).
+    AddBody(u64),
     Close,
 }
 
@@ -142,6 +144,8 @@ pub enum Target {
     Mechanism(Mechanism),
     Experimental,
     Apply,
+    /// Only while the body presets are on.
+    AddBody,
 }
 
 /// One of the three appearance states, as the host describes it.
@@ -251,6 +255,8 @@ pub struct BrowserLayout {
     pub experimental: Rect,
     pub apply: Rect,
     pub apply_note: Rect,
+    /// Empty while the body presets are off.
+    pub add_body: Rect,
     pub state_header: Rect,
     pub state_rows: [Rect; 3],
     pub state_note: Rect,
@@ -271,6 +277,7 @@ impl BrowserLayout {
             Target::Mechanism(m) => self.mechs.iter().find(|(x, _)| *x == m).map(|(_, r)| *r),
             Target::Experimental => Some(self.experimental),
             Target::Apply => Some(self.apply),
+            Target::AddBody => (self.add_body.h > 0.0).then_some(self.add_body),
         }
     }
 
@@ -280,6 +287,7 @@ impl BrowserLayout {
         v.extend(self.kinds.iter().map(|c| c.1));
         v.extend(self.levels.iter().map(|c| c.1));
         v.extend(self.mechs.iter().map(|c| c.1));
+        v.extend(self.rect_of(Target::AddBody, 0));
         v
     }
 }
@@ -801,6 +809,11 @@ impl ModelBrowser {
                 self.push(BrowserAction::ToggleExperimental(self.experimental));
             }
             Target::Apply => self.do_apply(),
+            Target::AddBody => {
+                if let Some(k) = self.selected {
+                    self.push(BrowserAction::AddBody(k));
+                }
+            }
         }
     }
 
@@ -820,6 +833,9 @@ impl ModelBrowser {
         v.push(Target::Mechanism(Mechanism::AppearanceReplacement));
         v.push(Target::Mechanism(Mechanism::EntitySwap));
         v.push(Target::Apply);
+        if body_presets_on() {
+            v.push(Target::AddBody);
+        }
         v
     }
 
@@ -961,7 +977,7 @@ impl ModelBrowser {
             }
             return;
         }
-        let hit = [Target::Search, Target::ShowUnnamed, Target::ShowVehicles, Target::SwitchBack, Target::Apply]
+        let hit = [Target::Search, Target::ShowUnnamed, Target::ShowVehicles, Target::SwitchBack, Target::Apply, Target::AddBody]
             .into_iter()
             .chain(KindFilter::ALL.iter().map(|&k| Target::Kind(k)))
             .chain(LevelFilter::ALL.iter().map(|&k| Target::Level(k)))
@@ -1095,7 +1111,12 @@ impl ModelBrowser {
         let n = nlines(g, &note, rw, T_CAPTION, 3);
         let nh = n as f32 * T_CAPTION * 1.3;
         l.apply_note = Rect::new(rx, y, rw, nh);
-        y += nh + GAP + 8.0;
+        y += nh + GAP;
+        if body_presets_on() {
+            l.add_body = Rect::new(rx, y, rw, BTN_H);
+            y += BTN_H + GAP;
+        }
+        y += 8.0;
         l.state_header = Rect::new(rx, y, rw, 26.0);
         y += 26.0 + 4.0;
         for i in 0..3 {
@@ -1312,6 +1333,10 @@ impl ModelBrowser {
         let ok = self.apply_state().is_ok() && !self.pending_apply;
         draw_button(g, l.apply, "Apply", ok, self.ring(Target::Apply), hov(l.apply));
         g.paragraph(&self.apply_note(), l.apply_note, T_CAPTION, Weight::Regular, if ok { MIST } else { MIST_DIM }, 3);
+        if l.add_body.h > 0.0 {
+            let known = self.selected.is_some_and(|k| cac_body_pure::shared::body_of(k).is_some());
+            draw_button(g, l.add_body, "Add this body's slider presets", known, self.ring(Target::AddBody), hov(l.add_body));
+        }
         // appearance states
         g.text_in("APPEARANCE STATE", l.state_header, T_CAPTION - 2.0, Weight::Semibold, MIST_DIM, Align::Left);
         let texts = self.state_texts();
@@ -1357,6 +1382,10 @@ fn draw_button(g: &mut Gfx, r: Rect, text: &str, enabled: bool, ring: bool, hove
         g.stroke(r, RADIUS, 3.0, CHAMPAGNE);
     }
     g.text_in(text, r, T_BODY, Weight::Semibold, fg, Align::Center);
+}
+
+fn body_presets_on() -> bool {
+    cac_body_pure::presets::lock().enabled && cac_body_pure::shared::lock().enabled
 }
 
 /// The star of a list row: just left of its level chip.

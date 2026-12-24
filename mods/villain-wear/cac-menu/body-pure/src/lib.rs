@@ -373,22 +373,16 @@ pub fn range(kind: Kind, base: &dyn Fn(u32) -> f32) -> (f32, f32) {
     }
 }
 
-/// The slider position (delta from base, signed: pair more = positive, less = negative) for the values in `ov`.
+/// The slider position (delta from base, signed: pair more = positive, less = negative) for the values in `ov`. A body
+/// taken from someone else can move both halves of a pair: the slider shows the sum, inside its range.
 pub fn position(kind: Kind, base: &dyn Fn(u32) -> f32, ov: &Overrides) -> f32 {
     let delta = |id: u32| ov.get(id).map_or(0.0, |v| v - base(id));
-    match kind {
+    let pos = match kind {
         Kind::Single(a) => delta(a),
-        Kind::Pair { more, less } => {
-            let (m, l) = (delta(more), delta(less));
-            if m > EPS {
-                m
-            } else if l > EPS {
-                -l
-            } else {
-                0.0
-            }
-        }
-    }
+        Kind::Pair { more, less } => delta(more) - delta(less),
+    };
+    let (lo, hi) = range(kind, base);
+    pos.clamp(lo, hi)
 }
 
 /// Moves a slider to `pos`. A DOF whose new value equals the character's own is erased. Returns false for NaN.

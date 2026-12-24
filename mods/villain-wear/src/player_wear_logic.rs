@@ -243,6 +243,19 @@ pub fn parse_original(text: &str) -> Option<Vec<(u32, u32)>> {
     (v.len() >= 5 && v.len() <= 300 && crate::fitness::has_valid_anatomy(&v)).then_some(v)
 }
 
+/// A saved outfit on the body that wears it: `look`, and of `worn` (item, slot) each piece in a `body` slot the look
+/// brings nothing for (a saved outfit is kept without the head, skin and body of the character it was saved on).
+pub fn on_worn_body(look: &[u32], worn: &[(u32, u32)], body: impl Fn(u32) -> bool, slot_of: impl Fn(u32) -> Option<u32>) -> Vec<u32> {
+    let brought: Vec<u32> = look.iter().filter_map(|&i| worn.iter().find(|w| w.0 == i).map(|w| w.1).or_else(|| slot_of(i))).collect();
+    let mut out = look.to_vec();
+    for &(item, slot) in worn {
+        if item != 0 && body(slot) && !brought.contains(&slot) && !out.contains(&item) {
+            out.push(item);
+        }
+    }
+    out
+}
+
 /// The look for the live apply: no zero ids, no repeats, sorted (the collection takes it as it is).
 pub fn live_look(look: &[u32]) -> Vec<u32> {
     let mut v: Vec<u32> = look.iter().copied().filter(|i| *i != 0).collect();
@@ -779,6 +792,19 @@ mod tests {
         assert_eq!(pick_wardrobe(&found, true), Some(0));
         assert_eq!(pick_wardrobe(&found[1..], true), Some(0), "none matches: the first");
         assert_eq!(pick_wardrobe(&[], true), None);
+    }
+
+    /// A tester's log of 2026-12-24: Put on now dressed the player in 35 pieces, without head, skin and nails.
+    #[test]
+    fn a_saved_outfit_goes_onto_the_body_that_wears_it() {
+        const HEAD: u32 = 100;
+        const SKIN: u32 = 101;
+        const SHIRT: u32 = 200;
+        let body = |s: u32| s < 200;
+        let worn = [(1, HEAD), (2, SKIN), (3, SKIN), (4, SHIRT)];
+        assert_eq!(on_worn_body(&[50, 60], &worn, body, |_| Some(SHIRT)), [50, 60, 1, 2, 3], "the shirt worn before does not come back");
+        assert_eq!(on_worn_body(&[7, 60], &worn, body, |i| (i == 7).then_some(HEAD)), [7, 60, 2, 3], "a head of its own wins");
+        assert_eq!(on_worn_body(&[1, 2, 3, 60], &worn, body, |_| None), [1, 2, 3, 60], "all of it already in the look");
     }
 
     #[test]

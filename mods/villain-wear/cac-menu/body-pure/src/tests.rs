@@ -286,11 +286,12 @@ fn config_key() {
 
 #[test]
 fn shared_ui_gating() {
-    // the shared state is global: this is the only test that touches it
+    let _one = shared::TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     {
         let mut s = shared::lock();
         s.enabled = true;
         s.ready = false;
+        s.moved.clear();
     }
     assert!(!shared::ui_set_slider(0, 0.2), "not ready: refused");
     {
@@ -312,6 +313,8 @@ fn shared_ui_gating() {
     }
     shared::ui_reset_all();
     assert!(shared::lock().ov.is_empty());
+    let mut s = shared::lock();
+    (s.enabled, s.ready, s.own_size) = (false, false, None);
 }
 
 #[test]

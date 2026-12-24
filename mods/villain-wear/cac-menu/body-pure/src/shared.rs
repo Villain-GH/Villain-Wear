@@ -6,6 +6,16 @@ use std::sync::{Mutex, MutexGuard};
 
 use crate::{set_position, set_size, Kind, Overrides};
 
+/// A character's own body, read from the title before any write of ours.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Body {
+    pub model: u64,
+    /// `None` = not known.
+    pub female: Option<bool>,
+    pub base: Vec<(u32, f32)>,
+    pub size: Option<f32>,
+}
+
 pub struct Shared {
     /// The feature is on (config) and every game Site matched. False: the UI keeps its locked rows.
     pub enabled: bool,
@@ -15,6 +25,10 @@ pub struct Shared {
     pub ready: bool,
     /// The character the choices belong to (model key), 0 = none yet.
     pub model: u64,
+    /// That character's sex, `None` = not known.
+    pub female: Option<bool>,
+    /// The own body of every character that stood in the menu this session.
+    pub bodies: Vec<Body>,
     /// The character's own DOF values (read from the target before any write of ours).
     pub base: Vec<(u32, f32)>,
     pub own_size: Option<f32>,
@@ -36,6 +50,8 @@ static SHARED: Mutex<Shared> = Mutex::new(Shared {
     reason: String::new(),
     ready: false,
     model: 0,
+    female: None,
+    bodies: Vec::new(),
     base: Vec::new(),
     own_size: None,
     ov: Overrides::new(),
@@ -59,6 +75,15 @@ pub fn available() -> bool {
 
 pub fn base_value(s: &Shared, id: u32) -> f32 {
     s.base.iter().find(|(i, _)| *i == id).map_or(0.0, |(_, v)| *v)
+}
+
+/// For the tests that touch the one state.
+#[cfg(test)]
+pub(crate) static TEST_LOCK: Mutex<()> = Mutex::new(());
+
+/// The own body of character `model`, once they stood in the menu.
+pub fn body_of(model: u64) -> Option<Body> {
+    lock().bodies.iter().find(|b| b.model == model).cloned()
 }
 
 /// UI: moves slider `idx` of `crate::SLIDERS` to `pos` (delta from the character's own value).
@@ -105,7 +130,7 @@ pub fn ui_reset_all() {
     g.rev += 1;
 }
 
-/// UI: puts the choices of a body preset in place of the current ones. The size is held against the character's own.
+/// UI: puts the choices of a body preset in place of the current ones. A value the character has anyway is no choice.
 /// Controls the preset leaves out go back to the character's own (and are let go of, "retry").
 pub fn ui_apply(ov: &Overrides) -> bool {
     let mut g = lock();
@@ -113,11 +138,15 @@ pub fn ui_apply(ov: &Overrides) -> bool {
         return false;
     }
     let mut next = Overrides::new();
+    // the files keep four decimals
+    let same = |a: f32, b: f32| (a - b).abs() <= 2e-4;
     for (id, v) in &ov.ctl {
-        next.set(*id, Some(*v));
+        if !same(*v, base_value(&g, *id)) {
+            next.set(*id, Some(*v));
+        }
     }
     let own = g.own_size;
-    set_size(&mut next, ov.size, own);
+    set_size(&mut next, ov.size.filter(|v| !own.is_some_and(|o| same(o, *v))), own);
     let ids: Vec<u32> = g.ov.ctl.iter().chain(next.ctl.iter()).map(|(i, _)| *i).collect();
     g.moved.extend(ids);
     g.ov = next;

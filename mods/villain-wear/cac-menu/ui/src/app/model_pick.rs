@@ -279,9 +279,24 @@ impl App {
                         self.mb_push(a);
                     }
                 }
+                BrowserAction::AddBody(key) => self.add_body_preset(key),
                 other => self.mb_push(other),
             }
         }
+    }
+
+    /// The character's own body goes into the Body tab's presets under their name.
+    fn add_body_preset(&mut self, key: u64) {
+        use cac_body_pure::presets::{ui_add_body, Added};
+        let Some(name) = self.mbrowser.borrow().entry(key).map(|e| e.name.clone()) else { return };
+        let (text, tone) = match ui_add_body(key, &name) {
+            Added::New => (format!("{name} added to the Body tab's presets"), Tone::Good),
+            Added::Already => (format!("{name} is already in the Body tab's presets"), Tone::Neutral),
+            Added::Full => ("The Body tab's presets are full. Delete one first".to_string(), Tone::Warn),
+            Added::NotRead => (format!("Wait until {name} stands in front of you, then add again"), Tone::Warn),
+        };
+        self.note(&text, tone);
+        self.dirty = true;
     }
 
     /// The answer to the confirm card. `Apply` re-checks the gate first: if the verdict, the toggle or the protagonist

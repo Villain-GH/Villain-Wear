@@ -544,10 +544,10 @@ impl App {
         self.zone
     }
 
-    /// Typed text owns the keys: the search box or a saved look's new name (Rename). The overlay holds its own hotkeys
+    /// Typed text owns the keys: the search box, a saved look's new name (Rename) or a body preset's. The overlay holds its own hotkeys
     /// and bound keys back while this is true.
     pub fn search_focused(&self) -> bool {
-        self.search_focus || self.rename.is_some()
+        self.search_focus || self.rename.is_some() || self.body_sliders.typing()
     }
 
     pub(crate) fn piece_for(&self, m: usize, variant: Option<usize>) -> Piece {

@@ -684,6 +684,15 @@ fn left_as_written(cur: f32, wrote: f32) -> bool {
     (cur - wrote).abs() <= 1e-4
 }
 
+/// True for a woman's model, `None` when its body is not known.
+pub(crate) fn sex_of(model: u64) -> Option<bool> {
+    match crate::overlay::body_of_key(model) {
+        Some(cac_core::Gender::Female) => Some(true),
+        Some(cac_core::Gender::Male) => Some(false),
+        _ => None,
+    }
+}
+
 /// The ped's model key, `None` for a ped that does not look like one.
 fn model_of(ped: usize) -> Option<u64> {
     let rec = rd(ped + PED_RECORD)?;
@@ -842,6 +851,11 @@ pub fn tick() {
     let slot_vals = |st: &St, ped_store: usize| -> Vec<(u32, f32)> { st.slots.iter().filter_map(|(id, s)| read_dof(ped_store, *s).map(|v| (*id, v))).collect() };
     if !st.bases.contains_key(&model) {
         let v = slot_vals(st, store);
+        // a new person's controls can arrive a moment after their pieces (Modmee other_look.inc): read again next tick
+        if v.is_empty() {
+            publish_not_ready(st);
+            return;
+        }
         st.bases.insert(model, v);
         note_with("base", || format!("model={model:#x} dofs={} from_copy={}", st.bases[&model].len(), target == copy));
     }
@@ -868,9 +882,20 @@ pub fn tick() {
     let (ov, moved, rev) = {
         let mut g = shared::lock();
         g.enabled = true;
+        if g.model != model {
+            g.female = sex_of(model);
+        }
         g.model = model;
         g.base = basev.clone();
         g.own_size = own;
+        // for the body presets: whoever stands here can be taken from the Character tab from now on
+        match g.bodies.iter_mut().find(|b| b.model == model) {
+            Some(b) => b.size = b.size.or(own),
+            None => {
+                let female = g.female;
+                g.bodies.push(shared::Body { model, female, base: basev.clone(), size: own });
+            }
+        }
         g.ready = true;
         g.reason.clear();
         g.let_go.clear();

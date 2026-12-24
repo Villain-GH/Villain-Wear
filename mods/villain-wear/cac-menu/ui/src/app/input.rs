@@ -77,6 +77,15 @@ impl App {
             self.handle_rename_input(input);
             return;
         }
+        // the same for a body preset's name on the Body tab
+        if self.body_sliders.typing() {
+            if self.tab == Tab::Body && !self.panel_open {
+                self.body_sliders.type_name(&input.typed, &input.keys, input.click);
+                self.dirty = true;
+                return;
+            }
+            self.body_sliders.stop_typing();
+        }
         // typed text goes to the search box
         if self.search_focus {
             let before = self.search.clone();

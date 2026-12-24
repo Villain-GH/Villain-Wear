@@ -555,6 +555,7 @@ impl App {
         self.pending_click = None;
         self.peeking = false;
         self.search_focus = false;
+        self.body_sliders.stop_typing();
         self.rail_pick = None;
         self.pad_grid_armed = false;
         self.hover_hold = Some((-1.0, -1.0));

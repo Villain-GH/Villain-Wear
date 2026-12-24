@@ -147,7 +147,7 @@ impl StudioHost {
                     app.show_notice(LIVE_OPS_DISABLED, Tone::Warn);
                     app.set_action_result(PendingOp::SwitchBack);
                 }
-                BrowserAction::Select(_) | BrowserAction::SetMechanism(_) | BrowserAction::ToggleExperimental(_) | BrowserAction::Close => {}
+                BrowserAction::Select(_) | BrowserAction::SetMechanism(_) | BrowserAction::ToggleExperimental(_) | BrowserAction::AddBody(_) | BrowserAction::Close => {}
             }
         }
         rep

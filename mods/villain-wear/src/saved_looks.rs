@@ -11,6 +11,8 @@ use cac_core::mat_override::MatOverrideBook;
 use cac_core::store::{SlotBook, StoreError};
 use cac_core::{Appearance, Gender, Outfit, Piece, DEFAULT_PACK};
 
+use crate::player_wear::Whole;
+
 pub const LOOKS_LUCIA: &str = "villain-wear-looks-lucia.txt";
 pub const LOOKS_JASON: &str = "villain-wear-looks-jason.txt";
 pub const QUICK_LUCIA: &str = "villain-wear-saved-outfit-lucia.txt";
@@ -760,18 +762,55 @@ struct PendingLook {
 }
 
 static PENDING_APPLY: OnceLock<Mutex<Option<PendingLook>>> = OnceLock::new();
-static STARTUP_DONE: [std::sync::atomic::AtomicBool; 2] = [
-    std::sync::atomic::AtomicBool::new(false),
-    std::sync::atomic::AtomicBool::new(false),
-];
-static STARTUP_SEEN_MS: [std::sync::atomic::AtomicU64; 2] = [
-    std::sync::atomic::AtomicU64::new(0),
-    std::sync::atomic::AtomicU64::new(0),
-];
+/// The startup outfit of one lead since the last load.
+#[derive(Default)]
+struct Startup {
+    /// When this lead was first seen as the player (ms; 0: not yet).
+    seen_ms: u64,
+    asks: u32,
+    over: bool,
+}
+
+impl Startup {
+    const fn new() -> Self {
+        Startup { seen_ms: 0, asks: 0, over: false }
+    }
+
+    /// Whether to ask for the outfit now. `ready`: a dress asked for now would start.
+    fn due(&mut self, now: u64, ready: impl FnOnce() -> bool) -> bool {
+        if self.over {
+            return false;
+        }
+        if self.seen_ms == 0 {
+            self.seen_ms = now;
+            return false;
+        }
+        if now.saturating_sub(self.seen_ms) < STARTUP_SETTLE_MS || !ready() {
+            return false;
+        }
+        self.asks += 1;
+        true
+    }
+
+    /// What became of the last ask: one that was dropped is asked for again.
+    fn settled(&mut self, as_: Whole) {
+        self.over |= as_ != Whole::Dropped || self.asks >= STARTUP_ASKS_MAX;
+    }
+}
+
+/// The leads' startup outfits, and the lead whose outfit is asked for and not settled yet.
+struct Startups {
+    leads: [Startup; 2],
+    asked: Option<usize>,
+}
+
+static STARTUPS: Mutex<Startups> = Mutex::new(Startups { leads: [Startup::new(), Startup::new()], asked: None });
 static T0: OnceLock<std::time::Instant> = OnceLock::new();
 
 const PACK_WAIT_MAX_MS: u64 = 3500;
 const STARTUP_SETTLE_MS: u64 = 2500;
+/// Asks at most per load, for one a guard stops midway.
+const STARTUP_ASKS_MAX: u32 = 3;
 
 fn now_ms() -> u64 {
     T0.get_or_init(std::time::Instant::now).elapsed().as_millis() as u64 + 1
@@ -812,9 +851,8 @@ fn dispatch_look(
         crate::player_wear::publish_base_and_vars(&items, &vars);
         crate::player_wear::request_whole();
     }
-    crate::log(&format!(
-        "saved_looks: applied {why} ({count} pieces, waited {waited_ms} ms for packs)"
-    ));
+    let what = if wear_on_player { "asked to wear" } else { "applied" };
+    crate::log(&format!("saved_looks: {what} {why} ({count} pieces, waited {waited_ms} ms for packs)"));
 }
 
 /// Queues a saved or startup look to apply as soon as `pack_hold` finishes streaming any NPC pack
@@ -858,14 +896,17 @@ pub fn queue_apply_when_ready(
 
 /// Resets per-session startup outfit tracking on save load so `"Set startup"` applies again.
 pub fn on_save_load() {
-    use std::sync::atomic::Ordering::Relaxed;
-    for i in 0..2 {
-        STARTUP_DONE[i].store(false, Relaxed);
-        STARTUP_SEEN_MS[i].store(0, Relaxed);
-    }
+    let mut s = STARTUPS.lock().unwrap_or_else(|e| e.into_inner());
+    *s = Startups { leads: [Startup::new(), Startup::new()], asked: None };
+    drop(s);
     if let Ok(mut g) = pending_slot().lock() {
         *g = None;
     }
+}
+
+/// The player put a look on this lead: a startup outfit that did not go on yet no longer does.
+pub fn own_look_worn(male: bool) {
+    STARTUPS.lock().unwrap_or_else(|e| e.into_inner()).leads[usize::from(male)].over = true;
 }
 
 fn allow_startup_quick_outfit(cutscene: bool, playing_other: bool, player_model: u64) -> bool {
@@ -905,6 +946,19 @@ pub fn tick() {
     }
 
     // 2. Auto-apply "Set startup" quick outfit once per session per lead (never onto a swapped-in NPC model).
+    if pending_slot().lock().map_or(true, |g| g.is_some()) {
+        return; // a look still waits for its packs
+    }
+    let mut s = STARTUPS.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some(i) = s.asked {
+        let as_ = crate::player_wear::whole();
+        if as_ == Whole::Asked {
+            return;
+        }
+        s.asked = None;
+        s.leads[i].settled(as_);
+        crate::log(&format!("saved_looks: startup outfit {as_:?}, asked for {} time(s)", s.leads[i].asks));
+    }
     if crate::data_files::external_swap() || !allow_startup_quick_outfit(
         crate::vise_link::cutscene_playing(),
         crate::model_swap::playing_other(),
@@ -914,24 +968,17 @@ pub fn tick() {
     }
     let Some(lead) = crate::add_items::player_body() else { return };
     let idx = lead_idx(lead);
-    if STARTUP_DONE[idx].load(Relaxed) {
+    if !s.leads[idx].due(now, crate::player_wear::ready) {
         return;
     }
-    let first = STARTUP_SEEN_MS[idx].load(Relaxed);
-    if first == 0 {
-        STARTUP_SEEN_MS[idx].store(now, Relaxed);
-        return;
-    }
-    if now.saturating_sub(first) < STARTUP_SETTLE_MS {
-        return;
-    }
-    STARTUP_DONE[idx].store(true, Relaxed);
-    let Some(look) = load_quick_outfit(lead) else { return };
     let own = crate::outfits_logic::own_pieces(crate::coll_dress::PLAYER_MODEL.load(Relaxed));
-    let (items, vars) = split_look_pieces(&look, &own);
-    if items.is_empty() {
+    let outfit = load_quick_outfit(lead).map(|look| (split_look_pieces(&look, &own), look));
+    let Some(((items, vars), look)) = outfit.filter(|((items, _), _)| !items.is_empty()) else {
+        s.leads[idx].over = true;
         return;
-    }
+    };
+    s.asked = Some(idx);
+    drop(s);
     queue_apply_when_ready(lead, Some(look), items, vars, own, true, "startup_quick_outfit", false);
 }
 
@@ -1180,6 +1227,35 @@ mod tests {
             assert_eq!(hc.leads[cac_body_pure::haircol::LUCIA].kept[0].h, 35);
             (hc.enabled, hc.edit_lead, hc.leads, hc.trial) = saved_state;
         }
+    }
+
+    /// A tester's log of 2026-12-24: the outfit was asked for 2.5 s after each load whether or not it could be put on, and
+    /// its make-up never was.
+    #[test]
+    fn a_startup_outfit_waits_for_the_load_and_is_asked_for_until_it_is_on() {
+        let mut s = Startup::new();
+        assert!(!s.due(100, || true), "the player was just built");
+        assert!(!s.due(100 + STARTUP_SETTLE_MS, || false), "a loading screen, a fade or another dress");
+        assert!(!s.due(60_000, || false));
+        assert!(s.due(60_016, || true));
+        s.settled(Whole::Dropped);
+        assert!(!s.due(60_032, || false));
+        assert!(s.due(60_048, || true), "a guard came up midway: asked for again");
+        s.settled(Whole::On);
+        assert!(!s.due(90_000, || true), "once per load");
+    }
+
+    #[test]
+    fn a_startup_outfit_is_not_asked_for_without_end() {
+        let mut s = Startup::new();
+        s.due(1, || true);
+        let asks = (0..10).filter(|_| s.due(10_000, || true).then(|| s.settled(Whole::Dropped)).is_some()).count();
+        assert_eq!(asks as u32, STARTUP_ASKS_MAX);
+        let mut s = Startup::new();
+        s.due(1, || true);
+        assert!(s.due(10_000, || true));
+        s.settled(Whole::Over);
+        assert!(!s.due(10_016, || true), "the title refuses a piece");
     }
 
     #[test]

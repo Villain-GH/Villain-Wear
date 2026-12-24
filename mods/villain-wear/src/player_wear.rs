@@ -112,6 +112,13 @@ static REQUEST: AtomicBool = AtomicBool::new(false);
 static ASKED_FOR: AtomicU64 = AtomicU64::new(0);
 
 fn raise_request() {
+    if let Ok(mut w) = WHOLE.lock() {
+        if STRICT.load(Acquire) {
+            *w = Whole::Asked;
+        } else if REQUEST.load(Acquire) && *w == Whole::Asked {
+            *w = Whole::Over; // another look was asked for before it started
+        }
+    }
     ASKED_FOR.store(crate::coll_dress::PLAYER_MODEL.load(Relaxed), Relaxed);
     REQUEST.store(true, Release);
 }
@@ -178,6 +185,39 @@ static JOB: Mutex<Option<Job>> = Mutex::new(None);
 /// refuses any piece of is not worn at all (owner 12-17: 13 refused pieces left Lucia in underwear). Set with every
 /// request and taken with it, so it never outlives the request it was asked for.
 static STRICT: AtomicBool = AtomicBool::new(false);
+
+/// What became of the last saved outfit asked for whole (`request_whole`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) enum Whole {
+    /// Asked for or being put on.
+    Asked,
+    /// The player wears it.
+    On,
+    /// Not worn, and asking again changes nothing: the title refuses a piece, or another look was asked for since.
+    Over,
+    /// A guard, another dress or another character came first, or it did not load: it can be asked for again.
+    Dropped,
+}
+
+static WHOLE: Mutex<Whole> = Mutex::new(Whole::Over);
+
+pub(crate) fn whole() -> Whole {
+    *WHOLE.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// Settles the outfit asked for whole; the first answer counts.
+fn settle_whole(strict: bool, as_: Whole) {
+    let mut w = WHOLE.lock().unwrap_or_else(|e| e.into_inner());
+    if strict && *w == Whole::Asked {
+        *w = as_;
+    }
+}
+
+/// Script thread: a dress asked for now would start (the player is there, no guard is up, the menu is closed, no other
+/// dress is under way).
+pub(crate) fn ready() -> bool {
+    !busy() && !crate::preview_copy::WANT.load(Relaxed) && !SAVE_LOOK_DUE.load(Acquire) && player().is_some_and(|me| blocked(me).is_none())
+}
 
 /// `request()` for a whole saved outfit: none of it is worn when the title refuses a piece.
 pub fn request_whole() {
@@ -1319,6 +1359,17 @@ pub fn copy_worn_slots() -> Vec<(u32, u32)> {
     r.meta.and_then(|m| pl::read_worn(&crate::live::ProcMem, m).ok()).map(|(w, _)| w.iter().map(|w| (w.item, w.cat)).collect()).unwrap_or_default()
 }
 
+/// What `who` wears now, each piece with its slot.
+fn worn_with_slots(who: H, whom: Who) -> Vec<(u32, u32)> {
+    if whom == Who::Player {
+        let meta = pl::read_player(&crate::live::ProcMem, base()).meta;
+        return meta.and_then(|m| pl::read_worn(&crate::live::ProcMem, m).ok()).map(|(w, _)| w.iter().map(|w| (w.item, w.cat)).collect()).unwrap_or_default();
+    }
+    let mut pairs = capture(who).unwrap_or_default();
+    pairs.extend(capture_appearance(who).unwrap_or_default());
+    pairs.iter().filter_map(|p| Some((p.0, item_cat(p.0)?))).collect()
+}
+
 fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
     let Some(me) = player() else {
         emit("player_wear_refused", &[("why", "no_player".into())]);
@@ -1372,6 +1423,12 @@ fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
             emit("player_wear_fitness_kept", &[("item", format!("{shape:08x}"))]);
         }
     }
+    if strict {
+        let body = |s: u32| pl::MODEL_ANATOMY_SLOTS.contains(&s) || pl::EYE_SLOTS.contains(&s);
+        let whole = wl::on_worn_body(&look, &worn_with_slots(who, whom), body, item_cat);
+        emit("player_wear_on_worn_body", &[("added", list(&whole[look.len()..]))]);
+        look = whole;
+    }
     // owner 12-13: a lead in a Protagonist Swap character's look, and the look worn is exactly one of that character's
     // own outfits: Protagonist Swap puts it on whole (its Outfit row)
     // (only the lead whose character the Outfits table holds: never the other lead's Protagonist Swap settings)
@@ -1386,6 +1443,7 @@ fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
         if same {
             crate::pswap::wears::redress(s.lead); // its number unchanged: Protagonist Swap would not dress it again
         }
+        settle_whole(strict, Whole::On);
         emit("player_wear_swap_look", &[("lead", s.lead.to_string()), ("character", s.name.into()), ("look", index.to_string()), ("source", source.into())]);
         tell(&format!("{} outfit {index} is on (Protagonist Swap).", s.name), true);
         return None;
@@ -1534,13 +1592,18 @@ pub fn tick() {
             if !LIVE_EYE_START.swap(false, AcqRel) {
                 tell("Wear: you changed character first. Nothing changed.", false);
             }
+            settle_whole(strict, Whole::Dropped);
         } else if slot.is_some() {
             emit("player_wear_busy", &[]);
             LIVE_EYE_START.store(false, Release);
             KEPT_DRESS.lock().unwrap_or_else(|e| e.into_inner()).take();
             tell("Wear: still wearing the last look.", false);
+            settle_whole(strict, Whole::Dropped);
         } else {
             *slot = start(now, restore, strict);
+            if slot.is_none() {
+                settle_whole(strict, Whole::Dropped);
+            }
             if let Ok(mut u) = UNDRESS.lock() {
                 *u = None; // a refused start leaves nothing for the next Wear
             }
@@ -1558,6 +1621,7 @@ pub fn tick() {
         }
         emit("player_wear_aborted", &[("why", "partner_gone".into()), ("calls_done", calls_done(job).to_string())]);
         tell(&format!("Wear stopped: {} left the world. Their wardrobe keeps what was saved so far.", job.name), false);
+        settle_whole(job.strict, Whole::Dropped);
         *slot = None;
         return;
     }
@@ -1569,6 +1633,7 @@ pub fn tick() {
         if !job.from_live {
             tell("Wear stopped: you changed character.", false);
         }
+        settle_whole(job.strict, Whole::Dropped);
         *slot = None;
         return;
     }
@@ -1579,6 +1644,7 @@ pub fn tick() {
         }
         emit("player_wear_aborted", &[("why", why.into()), ("calls_done", calls_done(job).to_string())]);
         tell("Wear stopped: the game is busy (loading or a cutscene). Try again.", false);
+        settle_whole(job.strict, Whole::Dropped);
         *slot = None;
         return;
     }
@@ -1845,6 +1911,7 @@ fn live_begin(j: &mut Job, now: u64) -> Option<bool> {
     emit("player_wear_live_built", &[("pieces", pairs.len().to_string()), ("player_vars", known.to_string()), ("refused", refused.len().to_string()), ("refused_items", list(&refused))]);
     if j.strict && !refused.is_empty() {
         release(c);
+        settle_whole(true, Whole::Over);
         emit("player_wear_live_failed", &[("why", "a saved outfit with refused pieces: what is worn stays".into())]);
         crate::log(&format!("saved_looks: not worn, the title refused {} of its {} pieces; what is worn stays", refused.len(), pairs.len()));
         // the equips already changed the wardrobe: they are undone, so the next dressing is not a part of this look
@@ -1943,6 +2010,7 @@ fn live_done(j: &mut Job, ok: bool, now: u64) -> Option<bool> {
 
 /// The end of a job: one summary line and one status line for the menu. `live` = the live look went on.
 fn finish(j: &mut Job, live: bool) -> bool {
+    settle_whole(j.strict, if live { Whole::On } else { Whole::Dropped });
     if live && j.whom == Who::Player {
         // worn over an appearance (Lucia as Vicki): kept, so the look comes back with these clothes (appearance.rs)
         crate::appearance::note_worn(&j.pairs);
@@ -1953,6 +2021,7 @@ fn finish(j: &mut Job, live: bool) -> bool {
     j.live_only.dedup();
     if j.whom == Who::Player && !j.from_live {
         if live {
+            crate::saved_looks::own_look_worn(j.male);
             crate::pswap::wears::look_picked(None);
         }
         // Persist chosen hairstyle across game restarts (cleared on Restore; only written when hairstyle changed
