@@ -143,7 +143,7 @@ PengVIn updates leave the drop-in alone. To go back to the Villain Wear PengVIn 
   - `LB` and `RB` (or `Tab`) highlight a tab, and `A` or `Enter` opens it.
   - On a card with variations, the first `A` opens its strip and the second wears the highlighted variation. On a card without variations, `A` wears it.
   - `B` reverts, and `X` / `Y` undo and redo.
-  - Hold `Menu` to Wear, and `LB` + `D-pad Down` closes the studio.
+  - Hold `Menu` to Wear, and `RB` + `D-pad Left` closes the studio.
 - **Animation wheel (optional):** set `anim_wheel_mode = standalone` in `villain-wear-render.txt`. The default chord is `LB` + `D-pad Up`: hold the first button, then press the second.
 
 ## Optional NSFWear add-on
