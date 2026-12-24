@@ -231,7 +231,8 @@ fn alloc_fresh(records: usize) -> Result<usize, String> {
 
 /// Writes our records from the template (a title preset: zone 0, one mode-4 layer in slot 12) and enters them in the title's
 /// preset table. The block header: magic, record array it was placed for, placed flag, then the records' addresses.
-fn register_block(base: usize, warm: bool) -> Result<Block, String> {
+/// `known`: our block from before, which the table no longer names once the title has built it anew.
+fn register_block(base: usize, warm: bool, known: Option<usize>) -> Result<Block, String> {
     if !site_is(base, RVA_FIND, &FIND_BYTES) || !site_is(base, RVA_ALLOC16, &ALLOC16_BYTES) {
         return Err("the preset look-up is not what this build expects".into());
     }
@@ -260,13 +261,15 @@ fn register_block(base: usize, warm: bool) -> Result<Block, String> {
     }
     let magic = if warm { MAGIC_WARM } else { MAGIC_TONE };
     let hash = names(warm);
-    let (at, fresh) = match find_block(base, magic, hash[0]) {
-        Some(a) => (a, false),
-        None => {
-            let a = alloc_block(records)?;
-            put64(a, magic);
-            (a, true)
-        }
+    let new_block = || {
+        let a = alloc_block(records)?;
+        put64(a, magic);
+        Ok::<usize, String>(a)
+    };
+    let (mut at, fresh) = match known.or_else(|| find_block(base, magic, hash[0])) {
+        Some(a) if crate::mem::u64(a) == Some(magic) => (a, false),
+        Some(_) => return Err("our block from before is not readable".into()),
+        None => (new_block()?, true),
     };
     // a fresh block is zeroed and in no mappings snapshot yet: read it as such, not through a new read of the mappings
     let placed = !fresh && crate::mem::u64(at + 16).unwrap_or(0) != 0;
@@ -276,7 +279,13 @@ fn register_block(base: usize, warm: bool) -> Result<Block, String> {
     if write {
         // records already written stay as they are (built stacks may point at them): a new place after them
         let from = if placed { crate::mem::u64(at + 24 + (sl::N - 1) * 8).unwrap_or(0) as usize + sl::PRE } else { at + OFF_AREA };
-        let (first, _) = sl::place_records(records, from, at + BLOCK_BYTES).ok_or("no index-aligned room for our presets")?;
+        let mut place = sl::place_records(records, from, at + BLOCK_BYTES);
+        if place.is_none() && !fresh {
+            // the block is full, or below the array the title has now: another one
+            at = new_block()?;
+            place = sl::place_records(records, at + OFF_AREA, at + BLOCK_BYTES);
+        }
+        let (first, _) = place.ok_or("no index-aligned room for our presets")?;
         for (i, p) in pre.iter_mut().enumerate() {
             *p = first + i * sl::PRE;
         }
@@ -851,11 +860,16 @@ struct St {
     dirty_at: Option<u64>,
     /// Failed installs so far: a failure can be passing (the title still loading its presets), so it is tried again.
     tries: u32,
+    /// When the title's table is next looked at for our presets.
+    check_at: u64,
+    /// Why they could not be entered again, as last logged.
+    check_said: String,
 }
 
 static ST: Mutex<Option<St>> = Mutex::new(None);
 const INSTALL_TRIES: u32 = 5;
 const INSTALL_RETRY_MS: u64 = 3_000;
+const CHECK_MS: u64 = 2_000;
 static RELOAD: AtomicBool = AtomicBool::new(false);
 /// The menu was opened: set up our presets and the hook now, so the first tone picked applies without a pause.
 static PREPARE: AtomicBool = AtomicBool::new(false);
@@ -912,6 +926,21 @@ fn disable(why: &str) {
     note("disabled", why);
 }
 
+/// Enters both sets of our presets in the title's table, in the blocks they have if they have some.
+fn register(base: usize) -> Result<(), String> {
+    for (i, warm) in [false, true].into_iter().enumerate() {
+        let known = BLOCKS.lock().unwrap_or_else(|e| e.into_inner())[i].map(|b| b.at);
+        let block = register_block(base, warm, known)?;
+        BLOCKS.lock().unwrap_or_else(|e| e.into_inner())[i] = Some(block);
+    }
+    Ok(())
+}
+
+/// Whether the title's look-up returns every preset of ours (true while the blocks are being changed).
+fn presets_there(base: usize) -> bool {
+    blocks().is_none_or(|(tone, warm)| [tone, warm].iter().all(|b| b.hash.iter().zip(&b.pre).all(|(&h, &p)| find(base, h) == p)))
+}
+
 /// Our records and the hook, once something wants a tone.
 fn install(base: usize) -> Result<(), String> {
     if HOOKED.load(Acquire) {
@@ -920,9 +949,7 @@ fn install(base: usize) -> Result<(), String> {
     if !site_is(base, RVA_SORT, &SORT_PROLOGUE) {
         return Err("the skin sorter is not what this build expects (byte check failed; Modmee loaded too?)".into());
     }
-    let tone = register_block(base, false)?;
-    let warm = register_block(base, true)?;
-    *BLOCKS.lock().unwrap_or_else(|e| e.into_inner()) = [Some(tone), Some(warm)];
+    register(base)?;
     let patch = crate::hook::hook_entry(base + RVA_SORT, &SORT_PROLOGUE, sorter_entered, "skin_sorter_hook")?;
     match crate::hook::write_live(&[patch]) {
         Ok(_) => {
@@ -1020,6 +1047,8 @@ pub fn tick() {
     let st = guard.get_or_insert_with(|| St {
         checked: false,
         tries: 0,
+        check_at: 0,
+        check_said: String::new(),
         off: false,
         model: 0,
         last_rev: u64::MAX,
@@ -1100,6 +1129,26 @@ pub fn tick() {
         return;
     }
     sk::lock().ready = true;
+    // Our presets drop out of the title's table when the title builds it anew (a save loaded over a running game): they
+    // are entered again, as Modmee 0.41.1 does (skin.inc `sk_tick`). Without them no tone built stays.
+    if now >= st.check_at {
+        st.check_at = now + CHECK_MS;
+        if !presets_there(base) {
+            match register(base) {
+                Ok(()) => {
+                    note("presets", "were gone from the title's table: entered again");
+                    st.check_said.clear();
+                    st.limits = sl::Limits::default();
+                    st.busy_until = 0;
+                }
+                Err(why) if st.check_said != why => {
+                    note("presets", &format!("were gone from the title's table and could not be entered again: {why}"));
+                    st.check_said = why;
+                }
+                Err(_) => {}
+            }
+        }
+    }
     for (m, (pct, zones)) in &st.wanted {
         who_set(*m, *pct, *zones);
     }

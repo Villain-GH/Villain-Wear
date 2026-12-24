@@ -1562,7 +1562,12 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
     } else if wearing {
         wears_said(lead, "dressed by Wear (left as it is)", regs.rdx, regs.rcx, regs.ret);
     }
-    if !wearing && !crate::player_wear::busy() {
+    if crate::player_wear::busy() {
+        // the outfit a Wear puts on is newer than one that still waits for its files
+        note_handed(regs, None);
+    }
+    let own_dress = HANDING.load(Relaxed);
+    if !wearing && !own_dress && !crate::player_wear::busy() {
         dress_gate(regs);
     }
     // Cutscene eyes (owner 12-13) + Lead-scope player eyes: swap the vanilla eye item for the private eye child
@@ -1576,10 +1581,26 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
         && mem::u64(lp as usize + 0x20) == record;
     if eye_eligible {
         if let Some(look) = eye_look(lead, regs.rdx) {
+            let hand = hand_over(title_takes(regs, look as usize), regs.rcx == lp, own_dress);
             if EYE_LOOK_SAID.fetch_add(1, Relaxed) < 40 {
-                say(format_args!("eye colour: ped {:#x} of {}'s model is dressed in look {:#010x} filed {:#010x} with the eye child in it (instead of look {:#010x})", regs.rcx, lead.name, mem::u32(look as usize).unwrap_or(0), mem::u32(look as usize + 4).unwrap_or(0), mem::u32(regs.rdx as usize).unwrap_or(0)));
+                say(format_args!("eye colour: ped {:#x} of {}'s model is dressed in look {:#010x} filed {:#010x} with the eye child in it (instead of look {:#010x}): {}", regs.rcx, lead.name, mem::u32(look as usize).unwrap_or(0), mem::u32(look as usize + 4).unwrap_or(0), mem::u32(regs.rdx as usize).unwrap_or(0), match hand {
+                    HandOver::Now => "now",
+                    HandOver::Later => "the title's own outfit goes on first, this one once its files are in",
+                    HandOver::Never => "not now, its files are not in: the title's own outfit goes on",
+                }));
             }
-            regs.rdx = look;
+            match hand {
+                HandOver::Now => {
+                    regs.rdx = look;
+                    note_handed(regs, None);
+                }
+                HandOver::Later => {
+                    if let Ok(mut h) = HANDED.try_lock() {
+                        *h = Some((regs.rcx, look as usize, HANDED_WAIT_TICKS));
+                    }
+                }
+                HandOver::Never => {}
+            }
         }
     }
 }
@@ -1618,9 +1639,7 @@ fn dress_gate(regs: &mut Regs) {
     match made {
         Some(0) => {}
         Some(ptr) => {
-            // the dress routine's own first checks on our look, so it does not refuse it and lose the title's change
-            let token_at = std::ptr::addr_of!(regs.ret) as usize + 0x28;
-            if is_resident(ptr) && gate_fits(ptr, mem::u64(token_at)) {
+            if title_takes(regs, ptr) {
                 regs.rdx = ptr as u64;
             }
         }
@@ -1645,6 +1664,33 @@ fn gate_addon(look: &[u8]) -> bool {
 /// look's byte 10, and the record's token (`+0x3d8`) is the one the caller passed (Modmee `gt_fits_raw`).
 fn fit_verdict(mask_ok: bool, record_token: u64, stack_token: Option<u64>) -> bool {
     mask_ok && stack_token == Some(record_token)
+}
+
+/// The dress routine's own first checks on a look of ours, so it does not refuse it and lose the title's change: the
+/// title asks for a dress once the files of its own outfit are in, and does not ask again after a refusal.
+fn title_takes(regs: &Regs, look: usize) -> bool {
+    is_resident(look) && gate_fits(look, mem::u64(std::ptr::addr_of!(regs.ret) as usize + 0x28))
+}
+
+/// When a look of ours goes on in place of the title's outfit with the same pieces.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum HandOver {
+    /// In this dress.
+    Now,
+    /// The title's outfit goes on now, ours once its files are in (`handed_tick`).
+    Later,
+    /// The title's outfit goes on.
+    Never,
+}
+
+/// `takes`: the title's dress routine takes the look now; `player`: the ped is the played one; `own_dress`: this dress is
+/// `handed_tick`'s, which is not followed by another one.
+fn hand_over(takes: bool, player: bool, own_dress: bool) -> HandOver {
+    match (takes, player && !own_dress) {
+        (true, _) => HandOver::Now,
+        (false, true) => HandOver::Later,
+        (false, false) => HandOver::Never,
+    }
 }
 
 /// `gt_fits_raw` on our made look at `ptr` against the token the title passed.
@@ -1904,8 +1950,12 @@ fn eye_look(lead: &Lead, asked: u64) -> Option<u64> {
         let Ok(made) = EYE_LOOKS.try_lock() else {
             return None;
         };
-        if let Some(m) = made.iter().find(|m| m.0 == key) {
-            return (m.1 != 0).then_some(m.2 as u64);
+        if let Some(&(_, state, look)) = made.iter().find(|m| m.0 == key) {
+            drop(made);
+            if state != 0 && !is_resident(look) {
+                request_look_async(state);
+            }
+            return (state != 0).then_some(look as u64);
         }
     }
     let whole = look_pieces(asked).filter(|p| !p.is_empty())?;
@@ -2089,6 +2139,10 @@ static SWAPPED_LOOK: Mutex<Option<(u64, Pieces)>> = Mutex::new(None);
 static TITLE_ON: AtomicBool = AtomicBool::new(false);
 /// A made look given to the title for the player's ped before its files were there: (ped, look, frames left).
 static HANDED: Mutex<Option<(u64, usize, usize)>> = Mutex::new(None);
+/// `handed_tick` is dressing the player's ped.
+static HANDING: AtomicBool = AtomicBool::new(false);
+/// Frames `HANDED` waits for its files: at a load every piece of the save's outfit streams in.
+const HANDED_WAIT_TICKS: usize = 1800;
 
 /// Script thread, once per change of the player's look: `pairs` as worn now.
 pub(crate) fn note_swapped_look(pairs: &[(u32, u32)]) {
@@ -2138,7 +2192,7 @@ fn note_handed(regs: &Regs, look: Option<u64>) {
         !resident || !fits
     });
     if let Ok(mut h) = HANDED.try_lock() {
-        *h = wait.map(|l| (regs.rcx, l as usize, DRESS_RETRY_TICKS));
+        *h = wait.map(|l| (regs.rcx, l as usize, HANDED_WAIT_TICKS));
     }
 }
 
@@ -2147,7 +2201,7 @@ fn handed_tick() {
     let ready = {
         let Ok(mut h) = HANDED.try_lock() else { return };
         let Some((ped, look, left)) = *h else { return };
-        if !is_wardrobe_made(look as u64) {
+        if !is_wardrobe_made(look as u64) && !is_eye_made(look) {
             *h = None; // its state went to another look
             return;
         }
@@ -2155,11 +2209,16 @@ fn handed_tick() {
             return;
         }
         let resident = is_resident(look);
+        if !resident && left <= 1 {
+            say(format_args!("  the files of look {:#010x} did not come in: what the title put on stays", mem::u32(look).unwrap_or(0)));
+        }
         *h = (!resident && left > 1 && ped == local_player()).then_some((ped, look, left.saturating_sub(1)));
         (resident && ped == local_player()).then_some((ped, look))
     };
     if let Some((ped, look)) = ready {
-        dress_in(ped, look, "the title's outfit on the character played");
+        HANDING.store(true, Relaxed);
+        dress_in(ped, look, if is_eye_made(look) { "their outfit with the eye child in it" } else { "the title's outfit on the character played" });
+        HANDING.store(false, Relaxed);
     }
 }
 
@@ -2306,6 +2365,11 @@ fn title_look(index: usize, worn: &[(u32, u32)], pick: Option<(u32, u32)>, forei
 fn is_wardrobe_made(appearance: u64) -> bool {
     let Some(a) = mem::u64(appearance as usize) else { return false };
     WARDROBE_LOOKS.try_lock().is_ok_and(|m| m.iter().any(|e| e.1 != 0 && mem::u64(e.2) == Some(a)))
+}
+
+/// Whether the look at `look` is one of ours with the eye child in it (`eye_look`).
+fn is_eye_made(look: usize) -> bool {
+    EYE_LOOKS.try_lock().is_ok_and(|m| m.iter().any(|e| e.1 != 0 && e.2 == look))
 }
 
 /// Gives our own composer states back under the game's composer lock, fault-guarded.
@@ -2901,7 +2965,8 @@ unsafe extern "win64" fn build_entered(regs: *mut Regs) {
         && !crate::eye_colour::is_global_scope()
         && crate::add_items::EYE_ON.load(Relaxed)
     {
-        if let Some(look) = eye_look(lead, regs.rdx) {
+        // a ped is not built in a look whose files are not in: its own dress asks again (`outfit_entered`)
+        if let Some(look) = eye_look(lead, regs.rdx).filter(|&l| is_resident(l as usize)) {
             if EYE_LOOK_SAID.fetch_add(1, Relaxed) < 40 {
                 say(format_args!(
                     "eye colour: built {} ped in look {:#010x} filed {:#010x} with the eye child in it (instead of look {:#010x})",
@@ -3278,6 +3343,20 @@ mod gate_tests {
         assert!(!gate_addon(&look));
         look[8] = 0x03;
         assert!(!gate_addon(&look));
+    }
+
+    #[test]
+    fn a_look_the_title_would_refuse_never_takes_the_place_of_its_outfit() {
+        for player in [false, true] {
+            for own_dress in [false, true] {
+                assert_eq!(hand_over(true, player, own_dress), HandOver::Now);
+                assert_ne!(hand_over(false, player, own_dress), HandOver::Now);
+            }
+        }
+        // the played character gets it once its files are in, and that dress starts no other
+        assert_eq!(hand_over(false, true, false), HandOver::Later);
+        assert_eq!(hand_over(false, true, true), HandOver::Never);
+        assert_eq!(hand_over(false, false, false), HandOver::Never);
     }
 
     #[test]
