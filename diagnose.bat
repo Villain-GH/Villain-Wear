@@ -134,6 +134,6 @@ echo.
 echo Saved diagnostic report to:
 echo   %OUT%
 echo.
-echo Upload villain-wear-diag.txt in Discord for support.
+echo Attach villain-wear-diag.txt to a report at https://github.com/Villain-GH/Villain-Wear/issues
 pause
 exit /b 0

@@ -29,20 +29,14 @@
 
 ---
 
-Villain Wear is a Create-A-Character studio you can open anywhere in the game. You can change clothing, hair, face, body, makeup, tattoos and fursuits on a live preview of your character, then press **Wear** to put the look on. It runs natively on both systems:
+Change clothing, hair, face, body, makeup, tattoos and fursuits on a live preview, then press **Wear** to put the look on.
 
-- **Windows:** one drop-in plugin, **`villain-wear.dll`**. It loads from the `mods\` folder, so it never conflicts with another `winmm.dll` or ASI loader.
-- **Linux:** a native mod, **`libvillain_wear.so`**, switched on in the **Mods** tab.
-
-**Download** the **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)** (v0.2.3-rc.4) or the **[stable release](https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.2)** (v0.2.2).
+**Download:** **[latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)** or **[stable release](https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.2)** (v0.2.2)
 
 | System | File |
 |---|---|
 | Windows | `Villain-Wear-v<version>.zip` |
 | Linux | `Villain-Wear-v<version>-Linux.tar.gz` |
-
-**Author:** Villain ([Villain-GH](https://github.com/Villain-GH))
-**License:** GNU General Public License v3.0 or later (`GPL-3.0-or-later`)
 
 ## See it in action
 
@@ -59,119 +53,77 @@ Villain Wear is a Create-A-Character studio you can open anywhere in the game. Y
 | ![Fursuits](demos/demo-fursuits.gif) | ![Skin tone](demos/demo-skin-tone.gif) |
 
 ## What you can do
-
-### Characters
-- **Edit either lead.** You can edit the character you play or the other lead, and swap between them from the Character tab.
-- **Wear another character.** You can wear another character's look, or switch to a different character model.
-- **Random look and Random character.** A random look picks a hairstyle, top, bottom, shoes, hair colour and garment dyes. Random never picks pieces known to show nudity or pieces the game does not draw on that body.
-- **Undo, Redo and Reset.** Each step goes back one change; Reset returns to the look of your last Wear.
-- **Move characters between installs**. Export on the Looks tab writes the whole character (body, face, eye and hair colour, colourways and material colours) to one file; Import reads it on another install. NSFWear pieces and tones ride along in an encoded block, read back only where NSFWear is installed.
-- **Built-in Protagonist Swap**. Play as another character; outfits from a home wardrobe or the car trunk go onto that character.
-
-### Clothing
-- **Every piece the game ships, as cards.** Tops, shirts, hoodies, jackets, dresses, pants, shorts, skirts, shoes, underwear, swimwear, outfits and more. Hovering a card previews it, clicking keeps it, and a held click combines it with what you wear.
-- **Variations.** Every colour and pattern of a piece is shown in a strip on its card. Variations the game does not draw on your body are left off.
-- **Garment Dye.** A colour wheel for each worn piece, opened from the Clothing header.
-- **Clothes Fit.** Fit sliders in centimetres, plus garment jiggle and hip lift.
-- **NPC outfits.** NPC kits can be worn, and their styles load ahead of time.
-- **Saved outfits.** Save whole looks and put them back on later.
-- **The game's own wardrobe**. Wear adds stock clothes you don't own yet to the character's wardrobe, so the game's Saved Outfits and the car trunk keep the look. Villain Wear's own and add-on items are never added to the save.
-
-### Face, body and skin
-- **Body sliders:** chest, waist, hips, butt, arms, legs and more, previewed live.
-- **Face sculpt:** 34 controls. Head, eyes, iris, pupil, ears, teeth and neck move the face bones. Jaw, chin, cheeks, nose and lips reshape the head mesh.
-- **Skin:** ten tone swatches from Porcelain to Ebony, plus tone, warmth and head, upper and lower body match sliders on the Skin tab.
-- **Eyes:** custom eye colours.
-
-### Hair, makeup and nails
-- **Hairstyles and facial hair**, with a hair colour wheel and the game's own hair colour swatches.
-- **Makeup & Nails tab:** lipstick, eyeshadow, eyeliner, blush, brows, lashes, all 103 full-face makeup looks, fingernails and toenails. You can wear them together; previewing toenails moves the camera to the feet and takes off shoes and socks.
-
-### Headwear, accessories and tattoos
-- **Hats, helmets, masks, glasses, jewellery, bags and gloves.**
-- **Grillz:** one card per set. The character opens their mouth while trying them on, and four sets have a colour wheel with metal and gem presets.
-- **Tattoos** by body zone.
-
-### Fursuits
-- **Full sets and single pieces:** Fox, Cat, Wolf and German Shepherd suits, masks, gloves, tails and feet.
-- **HD fit for both bodies.** The suits are refitted to Lucia's and Jason's bodies by the included `villain-wear-meshpatch-fur` folder, so arms, masks, chests and tails sit right.
-- **Lucia's own fit**. The `villain-wear-furcopies` folder holds female-fitted copies of the suits, so Lucia and Jason each wear their own fit.
-- **Fur colours:** mask and fur colour zones with their own colour wheels.
-
-### Modesty guard
-- The preview is never left bare. Underwear goes on only where nothing else covers. Pieces that show nudity are covered or skipped, and pieces the game does not draw on that body are learned and hidden.
-- The optional NSFWear add-on (below) turns this off.
+- **Characters:** edit Lucia or Jason, wear another character's look, or play as someone else. Random looks, undo and redo, and export and import between installs.
+- **Clothing:** the game's clothes as cards, with every colour and pattern that shows on your body. Dye each piece, adjust its fit, wear NPC outfits and save your own.
+- **Face and body:** body sliders with presets for any character, 34 face controls, skin tones and custom eye colours.
+- **Hair, makeup and nails:** hairstyles and facial hair with a colour wheel, 103 full-face makeup looks, lipstick, eyeshadow, brows, lashes and nails.
+- **Accessories and tattoos:** hats, masks, glasses, jewellery, bags, gloves, grillz, and tattoos by body zone.
+- **Fursuits:** Fox, Cat, Wolf and German Shepherd, as full sets or single pieces, fitted to Lucia and Jason, with fur colour wheels.
+- **Modesty guard:** the preview is never left bare. Only the optional NSFWear add-on turns this off.
 
 ## Quick install
 
 ### Windows
-1. Extract the zip anywhere.
-2. Run **`install.bat`** and point it at your **`mods`** folder (or its `bin` folder: `install.bat` then installs into `mods\`). It copies:
-   - `villain-wear.dll`
-   - the `villain-wear-meshpatch-fur` folder (the fursuit fit, about 3.5 MB)
-   - the `villain-wear-furcopies` folder (Lucia's fursuit fit, about 5.5 MB)
-   - `villain-wear-render.txt` (only if you don't have one)
-   - `download-assets.bat` and `diagnose.bat`
+1. Close the game and extract the zip anywhere.
+2. Run **`install.bat`** and point it at your **`mods`** folder. Your settings are kept.
+3. **Optional:** accept the prompt for HD card pictures, or run `download-assets.bat` later. Without them, cards show their names.
+4. Start the game and press **`F3`**.
 
-   To install by hand instead, put those files and folders in `mods\`.
-3. **Optional:** let `install.bat` run **`download-assets.bat`** (or run it yourself later) for the HD card pictures from [villain-wear-assets](https://github.com/Villain-GH/villain-wear-assets). Villain Wear works without them; cards then show their names.
-4. Start the game and press **`F3`**, or hold **`RB`** and then press **`D-pad Left`**, to open or close Villain Wear.
+<details>
+<summary>Manual install, no <code>mods\</code> loader, or upgrading from 0.1.9 and older</summary>
 
-**Upgrading from 0.1.9 or older:** delete the old Villain Wear `winmm.dll` from `bin\`, so the mod doesn't load twice. `install.bat` checks it by SHA-256 and offers to remove it. It never touches another mod's `winmm.dll`.
+- **By hand:** copy `villain-wear.dll`, `villain-wear-render.txt` and the folders `villain-wear-meshpatch-fur` and `villain-wear-furcopies` into `mods\`. When updating, keep your own `villain-wear-render.txt`.
+- **No `mods\` loader:** rename `villain-wear.dll` to `winmm.dll` in `bin\`, or to `villain-wear.asi` in your ASI loader's `plugins\` folder.
+- **From 0.1.9 or older:** delete the old Villain Wear `winmm.dll` from `bin\`, so the mod doesn't load twice. `install.bat` offers to do this and never touches another mod's `winmm.dll`.
 
-**No `mods\` loader:** rename `villain-wear.dll` to `winmm.dll` in `bin\`, or to `villain-wear.asi` in your ASI loader's `plugins\` folder.
+</details>
 
 ### Linux
-Villain Wear may already be listed in the **Mods** tab. The drop-in update gets you the newest version sooner. It needs an x86-64-v2 CPU and glibc 2.35 or newer (Ubuntu 22.04, Fedora 36, Arch and newer).
+1. Close the game.
+2. Open your mods folder, usually `~/.local/share/PengVIn/mods`. Delete its `villain-wear` folder if there is one, then extract the archive there. Your saved looks and settings are stored elsewhere and are kept.
+3. Switch Villain Wear on in the **Mods** tab if it isn't on yet.
+4. Start the game and press **`F5`**.
 
-1. Close the title.
-2. Open your mods folder: the one set in `~/.config/PengVIn/config.toml` (`[title] mods = ...`), or `~/.local/share/PengVIn/mods`. Delete its `villain-wear` folder if there is one. Your saved looks and settings are stored elsewhere and are kept.
-   Then extract the archive there. If the archive has an `install.sh` (v0.2.3-beta.7 and older), run that instead: it does this step for you.
-3. In the **Mods** tab, switch Villain Wear on if it isn't on yet.
-4. Start the title and press **`F5`**, or hold **`RB`** and then press **`D-pad Left`**, to open or close Villain Wear.
+<details>
+<summary>Requirements, custom mods folder, and going back to the built-in version</summary>
 
-Other updates leave the drop-in alone. To go back to the built-in Villain Wear, delete `<mods>/villain-wear` and switch it on again in the **Mods** tab.
+- **Needs** an x86-64-v2 CPU and glibc 2.35 or newer (Ubuntu 22.04, Fedora 36, Arch and newer).
+- **Custom mods folder:** it is set in `~/.config/PengVIn/config.toml` (`[title] mods = ...`).
+- **v0.2.3-beta.7 and older:** run the `install.sh` in the archive instead of step 2.
+- **Built-in version:** delete `<mods>/villain-wear`, then switch Villain Wear on again in the **Mods** tab.
+
+</details>
 
 ## Controls
-- **Open or close:** `F3` on Windows, `F5` on Linux (`F3` is the performance overlay there; rebind it in the mod settings of the **Pause** menu), or hold **`RB`** first and then press **`D-pad Left`**. The order matters, so the vehicle radio (`D-pad Left` + `RB`) is never interrupted.
-- **Mouse:**
-  - Hovering a card previews it, a click keeps it, and a held click combines it.
-  - A right click or `Esc` reverts, and `[` / `]` undo and redo.
-  - `F3` (Windows) or `F5` (Linux) closes the studio.
-- **Controller:**
-  - `LB` and `RB` (or `Tab`) highlight a tab, and `A` or `Enter` opens it.
-  - On a card with variations, the first `A` opens its strip and the second wears the highlighted variation. On a card without variations, `A` wears it.
-  - `B` reverts, and `X` / `Y` undo and redo.
-  - Hold `Menu` to Wear, and `RB` + `D-pad Left` closes the studio.
-- **Animation wheel (optional):** set `anim_wheel_mode = standalone` in `villain-wear-render.txt`. The default chord is `LB` + `D-pad Up`: hold the first button, then press the second.
 
-## Optional NSFWear add-on
-- Get the **[latest NSFWear release](https://github.com/Villain-GH/NSFWear/releases/latest)**: `nsfwear.dll` on Windows (beside `villain-wear.dll` in `mods\`), or the `NSFWear` folder in your Linux mods folder. It adds the NSFW tab, bare body layers, genital cards, presets, strip rules and adult animations; Villain Wear's Settings get an **NSFW content** on/off row while it is installed.
-- **To stay 100% SFW:** delete `nsfwear.dll` (or the `NSFWear` folder).
-- The texture customizers (areola, vulva lips, penis tone) work on Linux only.
+| | Keyboard and mouse | Controller |
+|---|---|---|
+| Open or close | `F3` on Windows, `F5` on Linux | Hold `RB`, then press `D-pad Left` |
+| Change tab | Click | `LB` / `RB`, then `A` |
+| Preview | Hover | Highlight |
+| Keep a piece | Click | `A` (with variations: `A` opens them, `A` again picks one) |
+| Combine with what you wear | Hold click | |
+| Revert | Right click or `Esc` | `B` |
+| Undo / redo | `[` / `]` | `X` / `Y` |
+| Put the look on | **Wear** button | Hold `Menu` |
+
+On Linux, `F5` can be changed in the mod settings of the **Pause** menu.
+
+**Animation wheel (optional):** set `anim_wheel_mode = standalone` in `villain-wear-render.txt`, then hold `LB` and press `D-pad Up`.
+
+## NSFWear add-on
+Optional adult content, as a separate mod: **[latest NSFWear release](https://github.com/Villain-GH/NSFWear/releases/latest)**. Without it, Villain Wear stays SFW.
 
 ## Troubleshooting
-- **Windows Defender or SmartScreen blocks the DLL:** add your `mods\` folder to the Windows Security exclusions. Before extracting, right-click the zip, choose **Properties** and tick **Unblock**. You can check the hashes against `SHA256SUMS.txt`.
-- **Something doesn't work:** run **`diagnose.bat`** in `mods\`. It writes `villain-wear-diag.txt` with hashes, the Zone.Identifier check, sibling mods and VISE, your config and the end of `villain-wear.log`. Post that file in Discord.
-- **Linux:** check the mod's status in the **Mods** tab and its log in `<mods>/.pengvin/logs/villain-wear.log`.
-- **Fursuits look like the stock male fit:** check that `villain-wear-meshpatch-fur\index.tsv` is in `mods\` (on Linux: `<mods>/villain-wear/villain-wear-meshpatch-fur/index.tsv`). `villain-wear.log` lists what it loaded at start (`mesh_patch: ... patch(es) indexed`).
-
-## Self-contained
-All item catalogs, wear styles, fur palettes, the story cast, animations and the 1.0.2.1 native table are built into `villain-wear.dll` and `libvillain_wear.so`, so you don't need VISE or catalog files. The only extras are the fursuit fit folder that ships with it and the optional card pictures.
+- **Windows blocks the DLL:** before extracting, right-click the zip, choose **Properties** and tick **Unblock**. You can check the files against `SHA256SUMS.txt`. If Defender still blocks it, add your `mods\` folder to its exclusions.
+- **Something doesn't work:** [report it](https://github.com/Villain-GH/Villain-Wear/issues) with your log. On Windows, run `diagnose.bat` in `mods\` and attach `villain-wear-diag.txt`. On Linux, attach `<mods>/.pengvin/logs/villain-wear.log`.
+- **Fursuits don't fit:** check that the folders `villain-wear-meshpatch-fur` and `villain-wear-furcopies` are beside the mod's file.
 
 ## Source code
-The full Rust source tree (`mods/villain-wear`, `crates/pengvin-mod`, `Cargo.toml`, `build.sh`, `Containerfile`, `PROVENANCE.txt`) lives directly in this repository, and the corresponding source archive is also attached to each release. From **0.2.2-alpha.1** on it is one archive for both systems, `villain-wear-<version>-source.tar.gz`: the tree both binaries were built from, with `build.sh` (a container build for the portable Linux `.so`), `PROVENANCE.txt` (commit, build steps, binary hashes), `LICENSE` and the third-party license texts. Check it against `SHA256SUMS-source.txt` on that release.
+The full Rust source is in this repository and attached to each release as `villain-wear-<version>-source.tar.gz`. `PROVENANCE.txt` has the commit, build steps and hashes.
 
-**v0.2.1** shipped one archive per system:
+v0.2.1 has one source archive per system, each with its own `PROVENANCE.txt`. In `SOURCES.md` and `NOTICE.md`, `dll/src/` means `mods/villain-wear/src/` here, and the other crates are under `mods/villain-wear/cac-menu/`.
 
-| Archive | Builds | How it was established |
-|---|---|---|
-| `villain-wear-0.2.1-linux-source.tar.gz` | `libvillain_wear.so` (Linux) | Taken from the commit the binary was built from. Rebuilt in the original build directory, that commit gives a byte-identical `.so`. |
-| `villain-wear-0.2.1-windows-source-build-verified-snapshot.tar.gz` | `villain-wear.dll` (Windows) | A **build-verified source snapshot**: no archive was kept when the DLL was built, so the tree was put back together after the release and rebuilt. The rebuild differs from the released DLL in 12 bytes only, all in the link timestamp and PDB GUID fields. |
-
-Each archive has a `PROVENANCE.txt` (what it is, how it was checked, build environment, known gaps), build instructions, a script to compare your own build with the released binary, `LICENSE` and the third-party license texts. Check the archives against `SHA256SUMS-source.txt` on the release. Local file paths in tests, developer tools and comments were removed for publication; `PROVENANCE.txt` lists each edit.
-
-In the `SOURCES.md` and `NOTICE.md` tables, paths such as `dll/src/...` and `core/src/...` refer to the Windows archive. In the Linux archive, `dll/src/` is `mods/villain-wear/src/` and the other crates are under `mods/villain-wear/cac-menu/`.
-
-## Credits
-See `NOTICE.md`, `NOTICE-Z-ROX.md` and `SOURCES.md`. Full license texts for the fonts, catalogs and libraries built into the binaries are in `THIRD-PARTY-LICENSES.txt` and `RUST-STD-COPYRIGHT.txt`.
+## License and credits
+By Villain ([Villain-GH](https://github.com/Villain-GH)). GNU General Public License v3.0 or later (`GPL-3.0-or-later`).
+Credits: `NOTICE.md`, `NOTICE-Z-ROX.md` and `SOURCES.md`. Third-party licenses: `THIRD-PARTY-LICENSES.txt` and `RUST-STD-COPYRIGHT.txt`.
