@@ -80,7 +80,7 @@ pub(crate) fn emit_lazy(prefix: &str, what: &str, detail: impl FnOnce() -> Strin
 /// Probe events that are a loading or dressing problem: also written to the main log, which is the file testers send
 /// (owner 12-19: the log must show every loading issue with items, packs, fur strands and remeshed hairs).
 const MAIN_LOG_EVENTS: &[&str] = &[
-    "add_items_colourway_refused", "add_items_eye_refused", "add_items_fault", "add_items_fur_refused", "add_items_refused",
+    "add_items_colourway_refused", "add_items_eye_refused", "add_items_fault", "add_items_refused",
     "add_items_skin_refused", "coll_own_refused", "coll_parlor_own_refused", "coll_timeout", "coll_var_no_default",
     "collection_apply_failed", "copy_not_wearing_item", "face_disabled", "face_hook_early", "fur_capture_write_failed", "hair_missing", "item_key_not_the_titles",
     "item_not_in_table", "item_not_worn", "mesh_patch_refused", "player_wear_aborted", "player_wear_blocked", "player_wear_busy",

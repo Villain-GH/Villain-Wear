@@ -496,6 +496,15 @@ pub fn hook_entry_after_chainable(entry: usize, prologue: &[u8], after: After, w
     ))
 }
 
+/// No loader on Windows offers a shared detour chain: the caller hooks the entry itself.
+pub fn join_chain(_entry: usize, _prologue: &[u8], _detour: usize, _original: &std::sync::atomic::AtomicUsize) -> Result<u64, String> {
+    Err("no detour chain on Windows".to_owned())
+}
+
+pub fn leave_chain(_handle: u64) -> bool {
+    false
+}
+
 /// Called AFTER the hooked routine returned, with its first argument (rcx at entry), the address its caller returns
 /// to, and the tag given to [`hook_entry_after_tagged`] (which hooked routine this is).
 pub type AfterTagged = unsafe extern "win64" fn(usize, usize, u64);

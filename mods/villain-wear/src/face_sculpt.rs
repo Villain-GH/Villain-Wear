@@ -5,8 +5,8 @@
 //! routines and their bytes, the post-call pose hook, the bind maths (in `cac_body_pure::face`) and the per-pose write
 //! on top of the game's own values. Credit "KLVS and Z-ROX".
 //!
-//! How: the game poses a skeleton in one routine (S_SKEL_POSE). A post-call stub (`hook::hook_entry_after`) runs it,
-//! then `pose_cb(skeleton)`. When that skeleton is the bound one (the preview copy's), each bound bone's local move
+//! How: the game poses a skeleton in one routine (S_SKEL_POSE). A link in the host's detour chain (`pose_detour`), or
+//! a post-call stub where the host has no chain (`hook::hook_entry_after_chainable`), runs it, then `pose_cb(skeleton)`. When that skeleton is the bound one (the preview copy's), each bound bone's local move
 //! and scale go on top of what the game just wrote, and the game's skeleton update (S_SKEL_UPDATE) runs again.
 //! The binding (which pose slots, which offsets) is made on the game's script thread (`tick`, from `vise_link`) and
 //! published as a whole through one atomic pointer; old bindings are kept until no pose thread is inside the callback.
@@ -172,7 +172,26 @@ static FAULT_DATA: AtomicUsize = AtomicUsize::new(0);
 /// Bindings no longer live: `(raw_ptr, retired_at_ms)`, freed once `BUSY == 0` and at least `RETIRE_DELAY_MS` elapsed.
 static OLD: Mutex<Vec<(usize, u64)>> = Mutex::new(Vec::new());
 static HOOKED: AtomicBool = AtomicBool::new(false);
-static POSE_PATCH: Mutex<Option<crate::hook::Patch>> = Mutex::new(None);
+static POSE_HOOK: Mutex<Option<PoseHook>> = Mutex::new(None);
+/// What [`pose_detour`] calls: the next detour of the chain, or the title's routine.
+static POSE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+
+/// How the pose routine is hooked.
+enum PoseHook {
+    /// A link of the host's detour chain, beside other mods' links.
+    Link(u64),
+    /// Our own jump at the entry.
+    Patch(crate::hook::Patch),
+}
+
+impl PoseHook {
+    fn remove(&self) -> bool {
+        match self {
+            Self::Link(handle) => crate::hook::leave_chain(*handle),
+            Self::Patch(patch) => crate::hook::write_live(&[crate::hook::undo(patch)]).is_ok(),
+        }
+    }
+}
 
 struct BusyGuard;
 
@@ -759,6 +778,19 @@ fn install_hl_hooks(base: usize) {
             note_with("hl_hook_off", || format!("{} (modified={})", f.reason, f.modified));
         }
     }
+}
+
+/// The pose routine takes three register arguments: the skeleton, the animation frame and its tracks.
+type Pose = unsafe extern "win64" fn(usize, usize, usize) -> usize;
+
+/// Our link in the host's detour chain: the routine first (through any other mod's link), then our part.
+unsafe extern "win64" fn pose_detour(skel: usize, frame: usize, tracks: usize) -> usize {
+    // SAFETY: the host sets the original before this link goes live, and it stays callable after the link is removed.
+    let original = unsafe { std::mem::transmute::<usize, Pose>(POSE_ORIGINAL.load(Acquire)) };
+    // SAFETY: the title's own arguments, passed on unchanged.
+    let answer = unsafe { original(skel, frame, tracks) };
+    unsafe { pose_cb(skel) };
+    answer
 }
 
 /// The pose hook's callback: after the title posed `skel`, on whatever thread posed it.
@@ -1491,15 +1523,9 @@ pub fn unload() {
             n += 1;
         }
     }
-    let pose_undo = POSE_PATCH
-        .try_lock()
-        .ok()
-        .and_then(|g| g.as_ref().map(crate::hook::undo));
-    if let Some(u) = pose_undo {
-        if crate::hook::write_live(&[u]).is_ok() {
-            if let Ok(mut g) = POSE_PATCH.try_lock() {
-                *g = None;
-            }
+    if let Ok(mut g) = POSE_HOOK.try_lock() {
+        if g.as_ref().is_some_and(PoseHook::remove) {
+            *g = None;
             HOOKED.store(false, Release);
         }
     }
@@ -1774,26 +1800,29 @@ fn install_hook(base: usize) -> Result<(), String> {
     if HOOKED.load(Acquire) {
         return Ok(());
     }
-    let (patch, chained) = crate::hook::hook_entry_after_chainable(base + S_SKEL_POSE.rva, S_SKEL_POSE.bytes, pose_cb, "face_pose_hook")?;
-    let patches = [patch];
-    match crate::hook::write_live(&patches) {
-        Ok(_) => {
+    let entry = base + S_SKEL_POSE.rva;
+    let (hook, how) = match crate::hook::join_chain(entry, S_SKEL_POSE.bytes, pose_detour as *const () as usize, &POSE_ORIGINAL) {
+        Ok(handle) => (PoseHook::Link(handle), " (in the host's detour chain)".to_owned()),
+        Err(alone) => {
+            let (patch, chained) = crate::hook::hook_entry_after_chainable(entry, S_SKEL_POSE.bytes, pose_cb, "face_pose_hook")?;
+            let patches = [patch];
+            crate::hook::write_live(&patches).map_err(|f| format!("{} (modified={})", f.reason, f.modified))?;
             let [patch] = patches;
-            if UNLOADING.load(Acquire) {
-                let _ = crate::hook::write_live(&[crate::hook::undo(&patch)]);
-                return Err("unloading".to_string());
-            }
-            if let Ok(mut g) = POSE_PATCH.lock() {
-                *g = Some(patch);
-            }
-            HOOKED.store(true, Release);
-            let tag = if chained { " (chained onto existing detour)" } else { "" };
-            crate::log(&format!("face_sculpt: pose hook in place at {:#x}{tag}", base + S_SKEL_POSE.rva));
-            note_with("hook", || format!("in place at {:#x}{tag}", base + S_SKEL_POSE.rva));
-            Ok(())
+            let onto = if chained { "chained onto existing detour; " } else { "" };
+            (PoseHook::Patch(patch), format!(" ({onto}{alone})"))
         }
-        Err(f) => Err(format!("{} (modified={})", f.reason, f.modified)),
+    };
+    if UNLOADING.load(Acquire) {
+        hook.remove();
+        return Err("unloading".to_string());
     }
+    if let Ok(mut g) = POSE_HOOK.lock() {
+        *g = Some(hook);
+    }
+    HOOKED.store(true, Release);
+    crate::log(&format!("face_sculpt: pose hook in place at {entry:#x}{how}"));
+    note_with("hook", || format!("in place at {entry:#x}{how}"));
+    Ok(())
 }
 
 /// On the game's script thread, through VISE, every script tick.

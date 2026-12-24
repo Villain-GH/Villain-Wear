@@ -363,8 +363,8 @@ pub(crate) fn site_ok(base: usize, s: &Site) -> bool {
 }
 
 /// Routines this mod puts an entry hook on that are also checked as call sites: exact bytes (or our own jump).
-/// 0x65FB0 is the item lookup (add_items S_LOOKUP, fur copies); 0x4DA5740 is the skeleton pose routine (face_sculpt).
-const HOOKED_RVAS: [usize; 2] = [0x0006_5FB0, 0x04DA_5740];
+/// 0x65FB0 is the item lookup (add_items S_LOOKUP, fur copies).
+const HOOKED_RVAS: [usize; 1] = [0x0006_5FB0];
 
 pub(crate) fn rd(a: usize) -> Option<usize> {
     if a < 0x10000 {

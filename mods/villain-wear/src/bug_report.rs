@@ -40,7 +40,7 @@ pub fn format_report(version: &str, host: &str, lead: &str, worn: &[(u32, String
 
 /// Builds the report from the live state and the log file, redacted of the user and PC name.
 pub fn build_report(lead: &str, worn: &[(u32, String)]) -> String {
-    let host = if cfg!(windows) { "Windows (VODKA DLL)" } else { "Linux (PengVIn .so)" };
+    let host = if cfg!(windows) { "Windows" } else { "Linux" };
     let log = crate::read_beside("villain-wear.log", 8 * 1024 * 1024).and_then(Result::ok).unwrap_or_default();
     let text = format_report(env!("CARGO_PKG_VERSION"), host, lead, worn, &tail_lines(&log, REPORT_LOG_LINES));
     let username = std::env::var("USERNAME").or_else(|_| std::env::var("USER")).unwrap_or_default();

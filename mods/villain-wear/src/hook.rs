@@ -3,7 +3,7 @@
 #![allow(dead_code)]
 
 use std::sync::Mutex;
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 #[repr(C)]
 #[derive(Debug, Clone, Copy)]
@@ -455,6 +455,47 @@ pub fn hook_entry_after_chainable(
     ))
 }
 
+/// Joins PengVIn's detour chain at `entry` (host ABI 1.6), which other mods can share. `detour` calls `original`,
+/// which is set before the detour goes live. Refused by older hosts and where another mod patched the entry itself.
+pub fn join_chain(entry: usize, prologue: &[u8], detour: usize, original: &AtomicUsize) -> Result<u64, String> {
+    let host = crate::host().ok_or_else(|| "host unavailable".to_owned())?;
+    join_chain_on(&host.raw().detours, entry, prologue, detour, original)
+}
+
+fn join_chain_on(
+    api: &pengvin_mod::detours::DetoursApi,
+    entry: usize,
+    prologue: &[u8],
+    detour: usize,
+    original: &AtomicUsize,
+) -> Result<u64, String> {
+    use pengvin_mod::detours::{DetourDesc, HOOK_OK};
+    let desc = DetourDesc {
+        size: size_of::<DetourDesc>() as u32,
+        flags: 0,
+        target: entry,
+        expected: prologue.as_ptr(),
+        expected_len: prologue.len(),
+        detour,
+        out_original: original.as_ptr(),
+    };
+    let mut handle = 0;
+    // SAFETY: `desc` and its bytes live through the call; `original` is an aligned slot the host writes as an atomic.
+    match unsafe { (api.install)(api.ctx, &desc, &mut handle) } {
+        HOOK_OK => Ok(handle),
+        status => Err(format!("detour chain refused at {entry:#x} (status {status})")),
+    }
+}
+
+/// Leaves the chain; `original` stays callable for threads still inside the detour.
+pub fn leave_chain(handle: u64) -> bool {
+    crate::host().is_some_and(|host| {
+        let api = &host.raw().detours;
+        // SAFETY: a handle from `join_chain`, on the same host table.
+        unsafe { (api.remove)(api.ctx, handle) == pengvin_mod::detours::HOOK_OK }
+    })
+}
+
 pub fn hook_entry_after_tagged(
     entry: usize,
     prologue: &[u8],
@@ -892,5 +933,33 @@ mod thunk_tests {
         let err = hook_entry_after_chainable(bad.as_ptr() as usize, &long_prologue, after_cb, "pose").unwrap_err();
         assert!(err.contains("or jmp detour"), "unexpected error: {err}");
         unsafe { libc::munmap(page, 4096) };
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use pengvin_mod::detours::{DetourDesc, DetoursApi, HOOK_BYTES_DIFFER, HOOK_OK};
+
+    const PROLOGUE: [u8; 5] = [0x41, 0x57, 0x41, 0x56, 0x53];
+
+    #[test]
+    fn a_chain_link_gives_its_original_and_a_refusal_leaves_the_entry_to_the_caller() {
+        unsafe extern "C" fn install(_: usize, desc: *const DetourDesc, handle: *mut u64) -> u32 {
+            let d = unsafe { desc.read() };
+            let expected = unsafe { std::slice::from_raw_parts(d.expected, d.expected_len) };
+            if (d.size, d.flags, d.target, d.detour) != (DetourDesc::SIZE_V1_6, 0, 0x1000, 0x2000) || expected != PROLOGUE {
+                return HOOK_BYTES_DIFFER;
+            }
+            unsafe { (d.out_original.write(0x3000), handle.write(7)) };
+            HOOK_OK
+        }
+        let old_host = DetoursApi::unsupported(0);
+        let host = DetoursApi { install, ..old_host };
+        let original = AtomicUsize::new(0);
+        assert_eq!(join_chain_on(&host, 0x1000, &PROLOGUE, 0x2000, &original), Ok(7));
+        assert_eq!(original.load(Ordering::Relaxed), 0x3000);
+        assert!(join_chain_on(&host, 0x1000, &[0x90; 5], 0x2000, &original).unwrap_err().contains("status 2"));
+        assert!(join_chain_on(&old_host, 0x1000, &PROLOGUE, 0x2000, &original).is_err());
     }
 }

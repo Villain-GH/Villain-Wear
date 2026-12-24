@@ -156,6 +156,9 @@ mod truekeys_compat_logic;
 #[cfg(test)]
 #[path = "../windows/src/native_abi_logic.rs"]
 mod native_abi_logic;
+#[cfg(test)]
+#[path = "../windows/src/game_roots_logic.rs"]
+mod game_roots_logic;
 
 #[cfg(feature = "testkit")]
 mod testkit;

@@ -314,6 +314,7 @@ mod vodka_guard;
 #[allow(dead_code)]
 mod vodka_guard_logic;
 mod native_abi_logic;
+mod game_roots_logic;
 
 use std::ffi::c_void;
 use std::path::{Path, PathBuf};

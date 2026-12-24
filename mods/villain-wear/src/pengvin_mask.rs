@@ -12,13 +12,13 @@ pub(crate) fn set_mask(h: pengvin_mod::Host, name_hash: u64, zones: &[Option<[u8
     h.gpu_ext().tex_set_mask_colours_styled(name_hash, [zone(0), zone(1), zone(2)], eye, style)
 }
 
-/// The mod-side binding of a mod interface 1.5 table, the newest a shipped PengVIn hands out, and of tables claiming
-/// to be larger: nothing past the 1.5 table is read or called.
+/// The mod-side binding of a mod interface 1.5 table, as PengVIn 0.3.0 hands out, and of tables claiming to be a little
+/// larger: nothing past the 1.5 table is read or called, and the detour chain (1.6) refuses.
 #[cfg(test)]
 mod tests {
     use super::set_mask;
     use pengvin_mod::{gpu::GpuExtApi, Host, HostApi, ABI_VERSION};
-    use std::mem::{offset_of, size_of};
+    use std::mem::offset_of;
     use std::sync::Mutex;
     use std::sync::atomic::{AtomicBool, Ordering};
 
@@ -26,6 +26,8 @@ mod tests {
     static SEEN: Mutex<Vec<[Option<[u8; 3]>; 3]>> = Mutex::new(Vec::new());
     static PAST_THE_TABLE: AtomicBool = AtomicBool::new(false);
     const PAGE: usize = 4096;
+    /// The size of a mod interface 1.5 table.
+    const TABLE: usize = offset_of!(HostApi, title_dir);
 
     unsafe extern "C" {
         fn mmap(addr: *mut u8, len: usize, prot: i32, flags: i32, fd: i32, offset: i64) -> *mut u8;
@@ -47,7 +49,7 @@ mod tests {
     /// A host table that says it is `size` bytes long, laid out in `words` (every function slot harmless, the mask call
     /// recording) and followed by `after` in the slot past mod interface 1.5.
     fn fill(words: &mut [u64], size: usize, after: Option<u64>) {
-        let n = size_of::<HostApi>() / 8;
+        let n = TABLE / 8;
         words[..n].fill(any as unsafe extern "C" fn() as usize as u64);
         words[0] = u64::from(ABI_VERSION) | (size as u64) << 32;
         let gpu = offset_of!(HostApi, gpu_ext);
@@ -69,14 +71,17 @@ mod tests {
 
     #[test]
     fn masks_take_main_accent_and_trim_and_nothing_past_the_interface_1_5_table_is_read_or_called() {
-        assert_eq!(size_of::<HostApi>(), 1224, "the mod interface 1.5 table");
-        let n = size_of::<HostApi>() / 8;
+        assert_eq!(TABLE, 1224, "the mod interface 1.5 table");
+        let n = TABLE / 8;
 
         // a function in the slot past the table, whether the table says it is 1.5 or larger
-        for size in [size_of::<HostApi>(), size_of::<HostApi>() + 8] {
+        for size in [TABLE, TABLE + 8] {
             let mut words = vec![0u64; n + 1];
             fill(&mut words, size, Some(past_the_table as unsafe extern "C" fn() -> bool as usize as u64));
-            masks_take_three_zones(unsafe { Host::from_raw(words.as_ptr().cast()) }.expect("binds"));
+            let host = unsafe { Host::from_raw(words.as_ptr().cast()) }.expect("binds");
+            masks_take_three_zones(host);
+            let chain = &host.raw().detours;
+            assert_ne!(unsafe { (chain.install)(chain.ctx, std::ptr::null(), &mut 0) }, pengvin_mod::detours::HOOK_OK);
         }
         assert!(!PAST_THE_TABLE.load(Ordering::SeqCst), "the slot past mod interface 1.5 was called");
 
@@ -84,9 +89,9 @@ mod tests {
         let base = unsafe { mmap(std::ptr::null_mut(), 2 * PAGE, 3, 0x22, -1, 0) };
         assert!(!base.is_null() && base as isize != -1);
         assert_eq!(unsafe { mprotect(base.add(PAGE), PAGE, 0) }, 0);
-        let table = unsafe { base.add(PAGE - size_of::<HostApi>()) };
+        let table = unsafe { base.add(PAGE - TABLE) };
         let words = unsafe { std::slice::from_raw_parts_mut(table.cast::<u64>(), n) };
-        fill(words, size_of::<HostApi>() + 8, None);
+        fill(words, TABLE + 8, None);
         masks_take_three_zones(unsafe { Host::from_raw(table.cast()) }.expect("binds"));
         assert_eq!(unsafe { munmap(base, 2 * PAGE) }, 0);
     }

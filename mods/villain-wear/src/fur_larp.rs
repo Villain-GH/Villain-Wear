@@ -276,7 +276,7 @@ unsafe extern "C" fn after_read(_user: usize, token: u64, read: *const ReadInfo,
     served
 }
 
-static WATCHER: FileWatcher = FileWatcher { size: FileWatcher::SIZE_V1, on_open: Some(on_open), on_close: None, before_read: Some(before_read), after_read: Some(after_read) };
+static WATCHER: FileWatcher = FileWatcher { size: FileWatcher::SIZE_V1, on_open: Some(on_open), on_close: None, before_read: Some(before_read), on_object: None, after_read: Some(after_read) };
 
 #[cfg(test)]
 mod tests {

@@ -87,8 +87,6 @@ pub const DEFAULT_VAR: u32 = 0x44E2_1C90;
 pub const HAT_VAR: u32 = 0x612d_31ea;
 /// Items type: every human item sits in type 0 (DN s1.4, PROVEN live).
 pub const ITEM_TYPE: u8 = 0;
-/// The game reserves type 0 to 35,000 records at init (0x0FB65A0); never past it.
-pub const TYPE0_RESERVE: u32 = 35_000;
 
 pub const REC: usize = 0x58;
 pub const ELEM: usize = 0xb8;
@@ -319,16 +317,14 @@ impl TableHdr {
         ((u64::from(self.groups) * 0x570) / 100) as u32
     }
 
-    /// Room for one more record with no move of the record vector and no index rebuild.
+    /// Room for one more record with no move of the record vector and no index rebuild. The title makes room for 35,000
+    /// at start and takes a larger table as it is (0x0FB65E0); other mods enlarge it.
     pub fn room_for_one(&self) -> Result<(), &'static str> {
         if self.built != 1 {
             return Err("table_not_built");
         }
         if self.count >= self.cap {
             return Err("no_free_capacity");
-        }
-        if self.count + 1 > TYPE0_RESERVE || self.cap > TYPE0_RESERVE {
-            return Err("past_the_35000_reserve");
         }
         if self.groups == 0 || !self.groups.is_power_of_two() {
             return Err("index_groups_implausible");
@@ -1830,7 +1826,8 @@ mod tests {
         assert_eq!(TableHdr { count: 35_000, ..ok }.room_for_one(), Err("no_free_capacity"));
         assert_eq!(TableHdr { used: 28_508, ..ok }.room_for_one(), Err("index_would_rehash"));
         assert_eq!(TableHdr { built: 0, ..ok }.room_for_one(), Err("table_not_built"));
-        assert_eq!(TableHdr { cap: 40_000, ..ok }.room_for_one(), Err("past_the_35000_reserve"));
+        assert!(TableHdr { cap: 40_000, ..ok }.room_for_one().is_ok(), "another mod enlarged the table");
+        assert!(TableHdr { cap: 40_000, count: 36_000, groups: 4096, used: 36_000, ..ok }.room_for_one().is_ok());
         assert_eq!(TableHdr { groups: 3000, ..ok }.room_for_one(), Err("index_groups_implausible"));
         let mut raw = [0u8; TABLE];
         raw[8..12].copy_from_slice(&35_000u32.to_le_bytes());

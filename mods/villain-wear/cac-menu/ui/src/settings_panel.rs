@@ -54,7 +54,7 @@ const RANDOM_HELP: &str = "For each group: random, always keep or never change w
 
 const KEYS_LABEL: &str = "Keys";
 const KEYS_HELP: &str = "Choose the keyboard keys";
-const HOST_HELP: &str = "Change it in PengVIn's Hotkey Editor";
+const HOST_HELP: &str = "Change it in the Hotkey Editor";
 const CAPTURE_HELP: &str = "Esc cancels, Backspace restores the default";
 
 fn shown_keys() -> &'static [Action] {

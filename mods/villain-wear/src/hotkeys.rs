@@ -370,7 +370,7 @@ pub fn on_key(_vk: u16, _down: bool) {}
 /// The overlay's start line: how the studio opens.
 pub fn open_hint() -> String {
     let label = format_toggle_studio_binding().unwrap_or_else(|| "F5 / RB+DPadLeft".to_owned());
-    format!("{label} opens the studio; rebindable in Settings -> PengVIn -> Mods")
+    format!("{label} opens the studio; rebindable in the mod settings of the Pause menu")
 }
 
 /// Mod load (anim_wheel::configure): registers the Hotkey Editor's actions, the wheel's with its config's defaults.

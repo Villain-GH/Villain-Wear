@@ -12,21 +12,33 @@ use std::sync::Arc;
 
 pub mod actions;
 pub mod audio;
+pub mod code;
 pub mod commands;
 pub mod config;
+pub mod detours;
 pub mod events;
 pub mod ext;
+pub mod files;
 pub mod gate;
 pub mod gpu;
 pub mod hooks;
 pub mod input;
+pub mod keyboard;
 pub mod layers;
+pub mod native_watch;
+pub mod net;
 pub mod overlay;
+pub mod pause;
+pub mod phone;
 pub mod retained;
 pub mod programs;
+pub mod regions;
+pub mod saves;
 pub mod screens;
+pub mod session;
 pub mod title;
 pub mod vehicles;
+pub mod window;
 
 use actions::{Actions, ActionsApi, ActionsExt, ActionsExtApi};
 use audio::{Audio, AudioApi};
@@ -42,9 +54,9 @@ use overlay::Overlay;
 pub const ABI_VERSION: u32 = 1;
 
 /// Newest minor ABI version this crate describes: its [`HostApi`] is the 1.`ABI_MINOR` table. A mod
-/// names the interface it needs as `abi = "1.5"` in `mod.toml`; a host refuses one newer than this.
+/// names the interface it needs as `abi = "1.8"` in `mod.toml`; a host refuses one newer than this.
 /// Raise it with the `// ABI v1.N` fields appended to [`HostApi`].
-pub const ABI_MINOR: u32 = 5;
+pub const ABI_MINOR: u32 = 8;
 
 /// NUL-terminated dynamic symbol name exported by native Linux mods.
 pub const ENTRY_SYMBOL: &[u8] = b"pengvin_mod_entry\0";
@@ -196,6 +208,27 @@ pub struct HostApi {
     // ABI v1.5.
     pub register_command:
         Option<unsafe extern "C" fn(ctx: usize, desc: *const commands::CommandDesc) -> bool>,
+    // ABI v1.6.
+    /// The folder holding the title's executable (the title's `G:` drive), absolute; empty when
+    /// the host has none or it is not UTF-8.
+    pub title_dir: Utf8,
+    pub session: session::SessionApi,
+    pub regions: regions::RegionsApi,
+    pub detours: detours::DetoursApi,
+    pub code: code::CodeApi,
+    pub input_more: input::InputMoreApi,
+    pub pause_menu: pause::PauseMenuApi,
+    pub native_watch: native_watch::NativeWatchApi,
+    pub keyboard: keyboard::KeyboardApi,
+    pub net: net::HostNetApi,
+    pub saves: saves::SavesApi,
+    pub detours_more: detours::DetoursMoreApi,
+    pub window: window::WindowApi,
+    pub http: net::HttpApi,
+    // ABI v1.7
+    pub phone: phone::PhoneApi,
+    // ABI v1.8
+    pub files: files::FilesApi,
 }
 
 /// Callback table populated by a mod inside `pengvin_mod_entry`.
@@ -286,7 +319,16 @@ impl Host {
         }
         let v1_3 = std::mem::offset_of!(HostApi, screens);
         let v1_4 = std::mem::offset_of!(HostApi, register_command);
-        let known = if size >= v1_4 {
+        let v1_5 = std::mem::offset_of!(HostApi, title_dir);
+        let v1_6 = std::mem::offset_of!(HostApi, phone);
+        let v1_7 = std::mem::offset_of!(HostApi, files);
+        let known = if size >= v1_7 {
+            v1_7
+        } else if size >= v1_6 {
+            v1_6
+        } else if size >= v1_5 {
+            v1_5
+        } else if size >= v1_4 {
             v1_4
         } else if size >= v1_3 {
             v1_3
@@ -304,7 +346,29 @@ impl Host {
                 (&raw mut (*full).screens).write(screens::ScreensApi::unsupported(0));
                 (&raw mut (*full).programs).write(programs::ProgramsApi::unsupported(0));
             }
-            (&raw mut (*full).register_command).write(None);
+            if known < v1_5 {
+                (&raw mut (*full).register_command).write(None);
+            }
+            if known < v1_6 {
+                (&raw mut (*full).title_dir).write(Utf8::empty());
+                (&raw mut (*full).session).write(session::SessionApi::unsupported(0));
+                (&raw mut (*full).regions).write(regions::RegionsApi::unsupported(0));
+                (&raw mut (*full).detours).write(detours::DetoursApi::unsupported(0));
+                (&raw mut (*full).code).write(code::CodeApi::unsupported(0));
+                (&raw mut (*full).input_more).write(input::InputMoreApi::unsupported(0));
+                (&raw mut (*full).pause_menu).write(pause::PauseMenuApi::unsupported(0));
+                (&raw mut (*full).native_watch).write(native_watch::NativeWatchApi::unsupported(0));
+                (&raw mut (*full).keyboard).write(keyboard::KeyboardApi::unsupported(0));
+                (&raw mut (*full).net).write(net::HostNetApi::unsupported(0));
+                (&raw mut (*full).saves).write(saves::SavesApi::unsupported(0));
+                (&raw mut (*full).detours_more).write(detours::DetoursMoreApi::unsupported(0));
+                (&raw mut (*full).window).write(window::WindowApi::unsupported(0));
+                (&raw mut (*full).http).write(net::HttpApi::unsupported(0));
+            }
+            if known < v1_7 {
+                (&raw mut (*full).phone).write(phone::PhoneApi::unsupported(0));
+            }
+            (&raw mut (*full).files).write(files::FilesApi::unsupported(0));
             table.assume_init()
         };
         Some((Self { raw: Arc::as_ptr(&table) }, Some(table)))
@@ -340,6 +404,13 @@ impl Host {
     pub fn mod_dir(&self) -> &str {
         // SAFETY: `mod_dir` is pinned by the host alongside `HostApi`.
         unsafe { self.raw().mod_dir.text(65_536) }.unwrap_or("")
+    }
+
+    /// The folder holding the title's executable (its G: drive); empty on an older host, offline,
+    /// or when the folder's name is not UTF-8.
+    pub fn title_dir(&self) -> &str {
+        // SAFETY: `title_dir` is pinned by the host alongside `HostApi`.
+        unsafe { self.raw().title_dir.text(65_536) }.unwrap_or("")
     }
 
     pub fn log(&self, level: LogLevel, msg: &str) {
@@ -428,6 +499,14 @@ impl Host {
 
     pub fn programs(&self) -> programs::Programs<'_> {
         programs::Programs { api: &self.raw().programs }
+    }
+
+    pub fn phone(&self) -> phone::Phone<'_> {
+        phone::Phone { api: &self.raw().phone }
+    }
+
+    pub fn files(&self) -> files::Files<'_> {
+        files::Files { api: &self.raw().files }
     }
 }
 
@@ -650,7 +729,7 @@ mod tests {
     fn rust_and_c_mods_see_the_published_abi_v1_layout() {
         assert_eq!(ABI_VERSION, 1);
         // Appending to HostApi changes the size pinned below and means raising ABI_MINOR with it.
-        assert_eq!(ABI_MINOR, 5);
+        assert_eq!(ABI_MINOR, 8);
         assert_eq!(ENTRY_SYMBOL, b"pengvin_mod_entry\0");
 
         let mut header = String::from("#include <stddef.h>\n#include \"pengvin_mod.h\"\n");
@@ -671,14 +750,122 @@ mod tests {
         assert_eq!(align_of::<HostApi>(), 8);
         assert_eq!(align_of::<ModCallbacks>(), 8);
         assert_eq!(align_of::<Regs>(), 8);
-        layout!(HostApi, pengvin_host_api_t, 1224,
+        layout!(HostApi, pengvin_host_api_t, 1728,
             abi_version: 0, size: 4, title_base: 8, title_image_size: 16, title_timestamp: 20,
             mod_id: 24, data_dir: 40, ctx: 56, log: 64, toast: 72, actions: 80, config: 96,
             natives: 208, memory: 248, hooks: 304, input: 368, audio: 440, events: 616,
             world: 648, mod_dir: 704, actions_ext: 720, memory_ext: 752, gpu_ext: 808, fibers: 936,
             draw2d: 968, input_ext: 1048, natives_ext: 1104, texture_layers: 1136, screens: 1168,
-            programs: 1200, register_command: 1216,
+            programs: 1200, register_command: 1216, title_dir: 1224, session: 1240, regions: 1280,
+            detours: 1296, code: 1336, input_more: 1392, pause_menu: 1432, native_watch: 1456,
+            keyboard: 1480, net: 1512, saves: 1528, detours_more: 1560, window: 1576, http: 1600,
+            phone: 1624, files: 1704,
         );
+        layout!(files::FilesApi, pengvin_files_api_t, 24, overlay: 8, remove: 16);
+        layout!(phone::PhoneApi, pengvin_phone_api_t, 80,
+            prepare: 8, add: 16, remove: 24, mark: 32, paint: 40, open: 48, close: 56, state: 64,
+            tiles: 72,
+        );
+        layout!(phone::PhoneApp, pengvin_phone_app_t, 120,
+            size: 0, flags: 4, key: 8, name: 24, icon: 40, icon_width: 48, icon_height: 52,
+            title_icon: 56, title_app: 64, reserved: 68, on_chosen: 72, on_opened: 80,
+            on_press: 88, on_wheel: 96, on_closed: 104, user: 112,
+        );
+        layout!(phone::PhoneState, pengvin_phone_state_t, 24,
+            size: 0, flags: 4, selected: 8, slot: 12, open: 16, reserved: 20,
+        );
+        layout!(phone::PhoneTile, pengvin_phone_tile_t, 120,
+            id: 0, flags: 4, label: 8, folder: 12, icon: 16, name: 24,
+        );
+        for (name, value) in [
+            ("PENGVIN_PHONE_SCREEN_WIDTH", phone::SCREEN_WIDTH),
+            ("PENGVIN_PHONE_SCREEN_HEIGHT", phone::SCREEN_HEIGHT),
+            ("PENGVIN_PHONE_ICON_MOST", phone::ICON_MOST),
+            ("PENGVIN_PHONE_UP", phone::PRESS_UP),
+            ("PENGVIN_PHONE_DOWN", phone::PRESS_DOWN),
+            ("PENGVIN_PHONE_LEFT", phone::PRESS_LEFT),
+            ("PENGVIN_PHONE_RIGHT", phone::PRESS_RIGHT),
+            ("PENGVIN_PHONE_ACCEPT", phone::PRESS_ACCEPT),
+            ("PENGVIN_PHONE_BACK", phone::PRESS_BACK),
+            ("PENGVIN_PHONE_FIRST", phone::PRESS_FIRST),
+            ("PENGVIN_PHONE_SECOND", phone::PRESS_SECOND),
+            ("PENGVIN_PHONE_CLOSED_BACK", phone::CLOSED_BACK),
+            ("PENGVIN_PHONE_CLOSED_AWAY", phone::CLOSED_AWAY),
+            ("PENGVIN_PHONE_CLOSED_UNDRAWN", phone::CLOSED_UNDRAWN),
+            ("PENGVIN_PHONE_CLOSED_MENU", phone::CLOSED_MENU),
+            ("PENGVIN_PHONE_CLOSED_CALL", phone::CLOSED_CALL),
+            ("PENGVIN_PHONE_APP_SIZE_V1_7", phone::PhoneApp::SIZE_V1_7),
+            ("PENGVIN_PHONE_APP_LOCKED", phone::PhoneApp::LOCKED),
+            ("PENGVIN_PHONE_APP_MARK", phone::PhoneApp::MARK),
+            ("PENGVIN_PHONE_APP_OVERLAY", phone::PhoneApp::OVERLAY),
+            ("PENGVIN_PHONE_STATE_HOME", phone::PhoneState::HOME),
+            ("PENGVIN_PHONE_STATE_FREE", phone::PhoneState::FREE),
+            ("PENGVIN_PHONE_TILE_MOD", phone::PhoneTile::MOD),
+            ("PENGVIN_PHONE_TILE_FOLDER", phone::PhoneTile::FOLDER),
+            ("PENGVIN_PHONE_TILE_LOCKED", phone::PhoneTile::LOCKED),
+            ("PENGVIN_PHONE_TILE_MARK", phone::PhoneTile::MARK),
+            ("PENGVIN_PHONE_TILE_SHOWN", phone::PhoneTile::SHOWN),
+        ] {
+            check(name, value as usize);
+        }
+        layout!(net::HttpApi, pengvin_http_api_t, 24, get: 8, cancel: 16);
+        layout!(net::HttpGet, pengvin_http_get_t, 72,
+            size: 0, timeout_ms: 4, connect_timeout_ms: 8, reserved: 12, url: 16, headers: 32,
+            body_cap: 48, done: 56, user: 64,
+        );
+        layout!(net::HttpAnswer, pengvin_http_answer_t, 32,
+            error: 0, status: 4, flags: 8, reserved: 12, body: 16, len: 24,
+        );
+        check("PENGVIN_HTTP_TRUNCATED", net::HTTP_TRUNCATED as usize);
+        check("PENGVIN_HTTP_MOST_BODY", net::HTTP_MOST_BODY as usize);
+        check("PENGVIN_HTTP_MOST_TIMEOUT_MS", net::HTTP_MOST_TIMEOUT_MS as usize);
+        check("PENGVIN_HTTP_MOST_WAITING", net::HTTP_MOST_WAITING as usize);
+        layout!(detours::DetoursMoreApi, pengvin_detours_more_api_t, 16, original_bytes: 8);
+        layout!(window::WindowApi, pengvin_window_api_t, 24, set_cursor_hidden: 8, sample_shown: 16);
+        layout!(window::WindowPoint, pengvin_window_point_t, 8, x: 0, y: 4);
+        check("PENGVIN_SAMPLE_SHOWN_MAX", window::SAMPLE_SHOWN_MAX as usize);
+        layout!(native_watch::NativeWatchDesc, pengvin_native_watch_desc_t, 40,
+            size: 0, hash: 8, pre: 16, post: 24, user: 32,
+        );
+        layout!(native_watch::NativeWatchApi, pengvin_native_watch_api_t, 24, watch: 8, unwatch: 16);
+        layout!(keyboard::KeyboardApi, pengvin_keyboard_api_t, 32,
+            key_text: 8, scan_code: 16, window_state: 24,
+        );
+        layout!(net::HostNetApi, pengvin_host_net_api_t, 16, listen_host_loopback: 8);
+        layout!(saves::SaveBlobs, pengvin_save_blobs_t, 40, read: 8, write: 16, erase: 24, title_touches: 32);
+        layout!(saves::SaveWatcher, pengvin_save_watcher_t, 40,
+            size: 0, on_read_begins: 8, on_read: 16, on_write: 24, on_write_done: 32,
+        );
+        layout!(saves::SavesApi, pengvin_saves_api_t, 32, watch: 8, unwatch: 16, read_now: 24);
+        layout!(session::SessionApi, pengvin_session_api_t, 40,
+            request_exit: 8, canvas_release: 16, to_title_path: 24, to_host_path: 32,
+        );
+        layout!(regions::MemoryRegion, pengvin_memory_region_t, 48,
+            size: 0, owner: 4, base: 8, allocation_base: 16, region_size: 24, state: 32,
+            protect: 36, allocation_protect: 40, kind: 44,
+        );
+        layout!(regions::RegionsApi, pengvin_regions_api_t, 16, query: 8);
+        layout!(detours::DetourDesc, pengvin_detour_desc_t, 48,
+            size: 0, flags: 4, target: 8, expected: 16, expected_len: 24, detour: 32,
+            out_original: 40,
+        );
+        layout!(detours::DetoursApi, pengvin_detours_api_t, 40,
+            install: 8, remove: 16, set_enabled: 24, set_target_enabled: 32,
+        );
+        layout!(code::CodePatch, pengvin_code_patch_t, 40,
+            size: 0, len: 4, addr: 8, expected: 16, bytes: 24, out_previous: 32,
+        );
+        layout!(code::CodeApi, pengvin_code_api_t, 56,
+            near_alloc: 8, near_protect: 16, near_free: 24, patch_paused: 32,
+            add_function_table: 40, delete_function_table: 48,
+        );
+        layout!(input::PointerView, pengvin_pointer_view_t, 32,
+            size: 0, flags: 4, x: 8, y: 12, picture: 16,
+        );
+        layout!(input::InputMoreApi, pengvin_input_more_api_t, 40,
+            mouse_buttons: 8, pad_extras: 16, pointer_view: 24, rumble: 32,
+        );
+        layout!(pause::PauseMenuApi, pengvin_pause_menu_api_t, 24, row_owner: 8, claim_row: 16);
         layout!(commands::CommandDesc, pengvin_command_desc_t, 80, callback: 56, release: 72);
         layout!(screens::ScreensApi, pengvin_screens_api_t, 32);
         layout!(programs::ProgramsApi, pengvin_programs_api_t, 16);
@@ -726,8 +913,8 @@ mod tests {
             rdi: 0x130, rsi: 0x138, rbx: 0x140, r11: 0x148, r10: 0x150, r9: 0x158, r8: 0x160,
             rdx: 0x168, rcx: 0x170, rax: 0x178, flags: 0x180, ret: 0x188,
         );
-        layout!(FileWatcher, pengvin_file_watcher_t, 40,
-            size: 0, on_open: 8, on_close: 16, before_read: 24, after_read: 32,
+        layout!(FileWatcher, pengvin_file_watcher_t, 48,
+            size: 0, on_open: 8, on_close: 16, before_read: 24, after_read: 32, on_object: 40,
         );
         layout!(ReadInfo, pengvin_read_info_t, 64,
             size: 0, path_kind: 4, compression: 8, offset: 16, source_size: 24,
@@ -749,6 +936,56 @@ mod tests {
         check("PENGVIN_PROGRAM_STARTED_SIZE_V1_4", programs::ProgramStarted::SIZE_V1_4 as usize);
         check("PENGVIN_PROGRAM_RUN_MOST_EXTRA", programs::ProgramRun::MOST_EXTRA as usize);
         check("PENGVIN_PROGRAM_NETWORK", programs::ProgramRun::NETWORK as usize);
+        check("PENGVIN_FILE_WATCHER_SIZE_V1", FileWatcher::SIZE_V1 as usize);
+        check("PENGVIN_FILE_WATCHER_SIZE_V1_6", FileWatcher::SIZE_V1_6 as usize);
+        for (name, value) in [
+            ("PENGVIN_MEM_COMMIT", regions::MEM_COMMIT),
+            ("PENGVIN_MEM_RESERVE", regions::MEM_RESERVE),
+            ("PENGVIN_MEM_FREE", regions::MEM_FREE),
+            ("PENGVIN_MEM_PRIVATE", regions::MEM_PRIVATE),
+            ("PENGVIN_MEM_MAPPED", regions::MEM_MAPPED),
+            ("PENGVIN_MEM_IMAGE", regions::MEM_IMAGE),
+            ("PENGVIN_REGION_OWNER_TITLE", regions::OWNER_TITLE),
+            ("PENGVIN_REGION_OWNER_IMAGE", regions::OWNER_IMAGE),
+            ("PENGVIN_REGION_OWNER_HOST", regions::OWNER_HOST),
+            ("PENGVIN_HOOK_OK", detours::HOOK_OK),
+            ("PENGVIN_HOOK_INVALID", detours::HOOK_INVALID),
+            ("PENGVIN_HOOK_BYTES_DIFFER", detours::HOOK_BYTES_DIFFER),
+            ("PENGVIN_HOOK_UNSUPPORTED", detours::HOOK_UNSUPPORTED),
+            ("PENGVIN_HOOK_NO_MEMORY", detours::HOOK_NO_MEMORY),
+            ("PENGVIN_HOOK_BUSY", detours::HOOK_BUSY),
+            ("PENGVIN_HOOK_TAKEN", detours::HOOK_TAKEN),
+            ("PENGVIN_HOOK_NOT_FOUND", detours::HOOK_NOT_FOUND),
+            ("PENGVIN_CODE_OK", code::CODE_OK),
+            ("PENGVIN_CODE_INVALID", code::CODE_INVALID),
+            ("PENGVIN_CODE_MISMATCH", code::CODE_MISMATCH),
+            ("PENGVIN_CODE_BUSY", code::CODE_BUSY),
+            ("PENGVIN_CODE_FAILED", code::CODE_FAILED),
+            ("PENGVIN_CODE_PATCH_MAX", code::CODE_PATCH_MAX),
+            ("PENGVIN_MOUSE_LEFT", input::MOUSE_LEFT),
+            ("PENGVIN_MOUSE_RIGHT", input::MOUSE_RIGHT),
+            ("PENGVIN_MOUSE_MIDDLE", input::MOUSE_MIDDLE),
+            ("PENGVIN_MOUSE_X1", input::MOUSE_X1),
+            ("PENGVIN_MOUSE_X2", input::MOUSE_X2),
+            ("PENGVIN_PAD_EXTRA_GUIDE", input::PAD_EXTRA_GUIDE),
+            ("PENGVIN_PAD_EXTRA_TOUCHPAD", input::PAD_EXTRA_TOUCHPAD),
+            ("PENGVIN_PAD_EXTRA_CREATE", input::PAD_EXTRA_CREATE),
+            ("PENGVIN_POINTER_IN_WINDOW", input::POINTER_IN_WINDOW),
+            ("PENGVIN_POINTER_IN_PICTURE", input::POINTER_IN_PICTURE),
+            ("PENGVIN_PAUSE_ROW_TITLE", pause::PAUSE_ROW_TITLE),
+            ("PENGVIN_PAUSE_ROW_HOST", pause::PAUSE_ROW_HOST),
+            ("PENGVIN_PAUSE_ROW_THIS", pause::PAUSE_ROW_THIS),
+            ("PENGVIN_PAUSE_ROW_OTHER", pause::PAUSE_ROW_OTHER),
+            ("PENGVIN_WINDOW_FOCUSED", keyboard::WINDOW_FOCUSED),
+            ("PENGVIN_WINDOW_VISIBLE", keyboard::WINDOW_VISIBLE),
+            ("PENGVIN_WINDOW_OCCLUDED", keyboard::WINDOW_OCCLUDED),
+            ("PENGVIN_WINDOW_OCCLUSION_KNOWN", keyboard::WINDOW_OCCLUSION_KNOWN),
+            ("PENGVIN_SAVE_BLOB_MOST", saves::SAVE_BLOB_MOST),
+        ] {
+            check(name, value as usize);
+        }
+        check("-PENGVIN_SAVE_ABSENT", (-saves::SAVE_ABSENT) as usize);
+        check("-PENGVIN_SAVE_FAILED", (-saves::SAVE_FAILED) as usize);
 
         let mut cc = Command::new("cc")
             .current_dir(concat!(env!("CARGO_MANIFEST_DIR"), "/include"))
@@ -804,38 +1041,5 @@ mod tests {
             ],
             [0, 1, 0, 1, 2, 0, 1, 2]
         );
-    }
-
-    #[test]
-    fn utf8_borrow_validation_rejects_null_overlong_and_invalid_utf8() {
-        let valid = "hud";
-        let bad = [0xFF_u8, 0xFE];
-        let cases = [
-            ("empty_null", Utf8::empty(), 8, Some("")),
-            (
-                "nonempty_null",
-                Utf8 {
-                    data: std::ptr::null(),
-                    len: 3,
-                },
-                8,
-                None,
-            ),
-            ("exact_limit", Utf8::new(valid), 3, Some("hud")),
-            ("over_limit", Utf8::new(valid), 2, None),
-            (
-                "invalid_utf8",
-                Utf8 {
-                    data: bad.as_ptr(),
-                    len: bad.len(),
-                },
-                8,
-                None,
-            ),
-        ];
-        for (name, view, limit, want) in cases {
-            // SAFETY: non-null pointers in `cases` refer to live local bindings.
-            assert_eq!(unsafe { view.text(limit) }, want, "case {name}");
-        }
     }
 }

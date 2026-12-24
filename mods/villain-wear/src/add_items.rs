@@ -1404,7 +1404,7 @@ fn fur_step(base: usize, job: FurJob, cache: &mut FurScanCache, hurry: bool) -> 
                     if made.len() > new { "more " } else { "" },
                     plan.len(),
                     plan.len() - owns,
-                    if refused.is_empty() { String::new() } else { format!("; none for {}", refused.join(", ")) }
+                    if refused.is_empty() { String::new() } else { format!("; none for {}; item table {}", refused.join(", "), read_table(base).map_or_else(str::to_string, |t| t.1.decoded())) }
                 ));
                 if let Ok(mut g) = FUR_MISSING.lock() {
                     *g = missing;

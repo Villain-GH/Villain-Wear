@@ -522,37 +522,47 @@ fn title_folder() -> Option<PathBuf> {
     PathBuf::from(String::from_utf16_lossy(&buf[..len])).parent().map(Path::to_path_buf)
 }
 
+/// The folders the title's files may be in, the surest first (order and files of Modmee `iris_live.inc` `game_roots`;
+/// ours are the command line and the title's own answer).
 pub(crate) fn game_roots() -> Vec<PathBuf> {
+    use crate::game_roots_logic::{folder_of_arg, json_string, text_path};
     let mut roots = Vec::new();
     let mut add = |p: PathBuf| {
         if p.is_absolute() && !roots.contains(&p) {
             roots.push(p);
         }
     };
-    if let Ok(g) = std::env::var("LARP_GAME_DIR") {
-        if !g.is_empty() {
-            add(PathBuf::from(g));
+    let small = |p: PathBuf| fs::metadata(&p).ok().filter(|m| m.is_file() && m.len() <= 65536).and_then(|_| fs::read(&p).ok()).map(|b| String::from_utf8_lossy(&b).into_owned());
+    if let Some(g) = std::env::var_os("LARP_GAME_DIR") {
+        add(PathBuf::from(g));
+    }
+    let cwd = std::env::current_dir().unwrap_or_default();
+    for arg in std::env::args_os().skip(1) {
+        if let Some(dir) = folder_of_arg(&arg.to_string_lossy()) {
+            add(cwd.join(dir));
         }
     }
     if let Some(p) = title_folder() {
         add(p);
     }
-    if let Ok(exe) = std::env::current_exe() {
-        if let Some(dir) = exe.parent() {
-            add(dir.to_path_buf());
-            if let Some(par) = dir.parent() {
-                add(par.to_path_buf());
-            }
+    let mut saved = |dir: &Path| {
+        if let Some(p) = small(dir.join("launcher-config.json")).and_then(|t| json_string(&t, "gameDir")) {
+            add(PathBuf::from(p));
         }
-    }
-    if let Some(beside) = crate::beside("game-dir.txt") {
-        if let Ok(t) = fs::read_to_string(&beside) {
-            let s = t.trim().trim_start_matches('\u{feff}');
-            if !s.is_empty() {
-                add(PathBuf::from(s));
-            }
+        if let Some(t) = small(dir.join("game-dir.txt")) {
+            add(PathBuf::from(text_path(&t)));
         }
+    };
+    let exe = std::env::current_exe().ok();
+    let beside: Vec<&Path> = exe.iter().flat_map(|e| e.ancestors().skip(1).take(2)).collect();
+    beside.iter().for_each(|d| saved(d));
+    if let Some(own) = crate::beside("") {
+        saved(&own);
     }
+    if let Some(local) = std::env::var_os("LOCALAPPDATA") {
+        saved(&PathBuf::from(local).join("CNF-Larp"));
+    }
+    beside.iter().for_each(|d| add(d.to_path_buf()));
     roots
 }
 
