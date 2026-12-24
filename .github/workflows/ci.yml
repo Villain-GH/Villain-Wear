@@ -14,6 +14,21 @@ defaults:
     shell: bash
 
 jobs:
+  # Beside the build, not before it; a release needs both.
+  test:
+    runs-on: ubuntu-latest
+    container: rust:1.100.1-bookworm
+    env:
+      RUSTFLAGS: -C target-cpu=x86-64-v2
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Toolchain (version from rust-toolchain.toml)
+        run: rustup toolchain install
+
+      - name: Tests
+        run: cargo test --profile ci-test --locked
+
   build:
     runs-on: ubuntu-latest
     # Debian 12 keeps the .so's glibc requirement low for PengVIn users on older distros.
@@ -45,9 +60,6 @@ jobs:
           with open(os.environ["GITHUB_ENV"], "a") as env:
               env.write(f"VERSION={version}\n")
           PY
-
-      - name: Tests
-        run: cargo test --release --locked
 
       - name: Build
         run: cargo build --release --locked -p villain-wear
@@ -97,7 +109,7 @@ jobs:
   release:
     # A v* tag makes a draft release with the PengVIn archive. Add the Windows files and the notes, then publish.
     if: github.ref_type == 'tag'
-    needs: build
+    needs: [test, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write

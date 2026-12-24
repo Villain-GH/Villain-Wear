@@ -135,6 +135,19 @@ codegen-units = 1
 [profile.release.package.cac-font]
 codegen-units = 1
 
+# The workflow's tests: optimised like the release, without the slow settings only the shipped library needs.
+[profile.ci-test]
+inherits = "release"
+debug = false
+lto = "off"
+package.villain-wear.codegen-units = 16
+package.cac-core.codegen-units = 16
+package.cac-render.codegen-units = 16
+package.cac-ui.codegen-units = 16
+package.cac-input-pure.codegen-units = 16
+package.cac-body-pure.codegen-units = 16
+package.cac-font.codegen-units = 16
+
 [profile.quick]
 inherits = "release"
 lto = "off"
