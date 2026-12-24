@@ -276,6 +276,20 @@ pub fn table_after(model: u64, read: Result<Vec<Entry>, String>, old: &Table) ->
     }
 }
 
+/// The looks of `t` that have pieces. A look read before the title has its files comes back empty.
+pub fn filled(t: &Table) -> usize {
+    t.entries.iter().filter(|e| matches!(e.source, Source::Look { .. }) && !e.pieces.is_empty()).count()
+}
+
+/// Whether reading the looks of `t` again may find more: some, or all, had no pieces.
+pub fn incomplete(t: &Table) -> bool {
+    match t.status {
+        Status::Unavailable(_) => true,
+        Status::Ready => t.entries.iter().any(|e| matches!(e.source, Source::Look { .. }) && e.pieces.is_empty()),
+        _ => false,
+    }
+}
+
 /// The story outfit `entry` (or none) in place of the table's story outfits; a table still reading stays so.
 pub fn with_story(t: &Table, story: Option<Entry>) -> Table {
     let mut n = t.clone();
@@ -308,6 +322,17 @@ mod tests {
         let mut reading = table(0xabc);
         reading.status = Status::Reading;
         assert_eq!(swap_pick(&reading, Some(mandy), &[0x13, 0x10, 0x12], three), None);
+    }
+
+    #[test]
+    fn looks_read_before_their_files_are_in_are_read_again() {
+        let mut t = table(0xabc);
+        assert!(!incomplete(&t) && filled(&t) == 2);
+        t.entries[1].pieces.clear();
+        assert!(incomplete(&t) && filled(&t) == 1);
+        t.status = Status::Reading;
+        assert!(!incomplete(&t), "still being read");
+        assert!(incomplete(&Table { model: 0xabc, status: Status::Unavailable("none could be read".into()), entries: Vec::new() }));
     }
 
     #[test]

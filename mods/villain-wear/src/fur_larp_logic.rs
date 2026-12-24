@@ -8,7 +8,10 @@
 //!   vertex streams and the index block merge element by element. The system block merges word by word when the
 //!   copy's is the original's size (LARP's bounds, where the copy kept the original's); a copy whose system block
 //!   grew (fitted skin lists) keeps its own, LARP's changes there counted as left.
-//! - Strands (`.zsm`): the points move by LARP's per-point move (half floats); every other byte merges word by word.
+//! - Skin: a geometry's bone weights, bone numbers and joint table only make sense together, so a copy with a skin of
+//!   its own keeps all of it, LARP's changes there counted as left.
+//! - Strands (`.zsm`): the points move by LARP's per-point move (half floats), and the copy's box moves with them; every
+//!   other byte merges word by word.
 //! - Element rule: unchanged by LARP = the copy's; changed by LARP only = LARP's; changed by both (other than a
 //!   position or point) = the copy's, counted as a conflict.
 //!
@@ -143,8 +146,12 @@ fn word(b: &[u8], at: usize) -> u64 {
     b.get(at..at + 8).map_or(0, |s| u64::from_le_bytes(s.try_into().unwrap()))
 }
 
-/// One vertex block: stock `s`, LARP `l`, the copy `c` (written).
-fn merge_vb(s: &[u8], l: &[u8], c: &mut [u8], t: &mut Tally) -> Result<(), String> {
+/// The vertex streams of a skin: weights (two of four each), then bone numbers.
+pub const SKIN_SLOTS: std::ops::RangeInclusive<u32> = 6..=9;
+
+/// One vertex block: stock `s`, LARP `l`, the copy `c` (written). `own_joints`: the copy's joint table is not the
+/// original's. Returns whether the copy has a skin of its own (kept whole).
+fn merge_vb(s: &[u8], l: &[u8], c: &mut [u8], own_joints: bool, t: &mut Tally) -> Result<bool, String> {
     let (bs, bl, bc) = (parse_blob(s), parse_blob(l), parse_blob(c));
     if !(bs.ok && bl.ok && bc.ok) {
         return Err("a vertex block has no header".into());
@@ -197,8 +204,14 @@ fn merge_vb(s: &[u8], l: &[u8], c: &mut [u8], t: &mut Tally) -> Result<(), Strin
         }
         t.moved += moved.len();
     }
+    let bytes = |sec: &cac_garment::drawable::Section| sec.off..sec.off + n * fmt_size(sec.fmt);
+    let own_skin = own_joints || bs.sections.iter().any(|x| SKIN_SLOTS.contains(&x.slot) && s.get(bytes(x)) != c.get(bytes(x)));
     for sec in bs.sections.iter().filter(|x| x.slot != 0) {
         let size = fmt_size(sec.fmt);
+        if own_skin && SKIN_SLOTS.contains(&sec.slot) {
+            t.left += count_left(s, l, sec.off, sec.off + n * size);
+            continue;
+        }
         if size == 0 {
             t.left += count_left(s, l, sec.off, sec.off + 4);
             continue;
@@ -207,7 +220,24 @@ fn merge_vb(s: &[u8], l: &[u8], c: &mut [u8], t: &mut Tally) -> Result<(), Strin
     }
     // the header beside the quantiser (0x60..0x7C) is the copy's
     t.left += count_left(s, l, 0, 0x60);
-    Ok(())
+    Ok(own_skin)
+}
+
+/// Three-way merge of what lies outside `covered` (at the same offsets in all three); with `same` false the copy has
+/// its own layout there and LARP's changes are counted as left.
+fn merge_rest(stock: &[u8], larp: &[u8], copy: &mut [u8], mut covered: Vec<(usize, usize)>, same: bool, t: &mut Tally) {
+    covered.sort_unstable();
+    let mut at = 0;
+    for (a, b) in covered.into_iter().chain([(stock.len(), stock.len())]) {
+        if a > at {
+            if same {
+                merge_words(stock, larp, copy, at, a, t);
+            } else {
+                t.left += count_left(stock, larp, at, a);
+            }
+        }
+        at = at.max(b);
+    }
 }
 
 /// A half float of either sign (`float_to_half` takes positive values only).
@@ -235,6 +265,9 @@ pub fn merge_shell(stock: (&[u8], &[u8]), larp: (&[u8], &[u8]), copy: (&[u8], &[
     let mut out = dc.gfx.clone();
     let mut t = Tally::default();
     let mut covered: Vec<(usize, usize)> = Vec::new();
+    // one joint table per geometry; none where the layout is not known
+    let (js, jc) = (ds.palettes().unwrap_or_default(), dc.palettes().unwrap_or_default());
+    let mut own_joints: Vec<(usize, usize)> = Vec::new();
     let range = |d: &Drawable, i: usize| {
         let b = &d.bufs[i];
         (b.gfx_off, d.gfx.len().min(b.gfx_off + b.bytes))
@@ -245,7 +278,9 @@ pub fn merge_shell(stock: (&[u8], &[u8]), larp: (&[u8], &[u8]), copy: (&[u8], &[
         if vs != vl {
             return Err(format!("geometry {g}: LARP moved the vertex block"));
         }
-        merge_vb(&sp[vs.0..vs.1], &lp[vl.0..vl.1], &mut out[vc.0..vc.1], &mut t).map_err(|e| format!("geometry {g}: {e}"))?;
+        let refitted = js.get(g).zip(jc.get(g)).is_some_and(|(a, b)| ds.palette_values(a) != dc.palette_values(b));
+        let own_skin = merge_vb(&sp[vs.0..vs.1], &lp[vl.0..vl.1], &mut out[vc.0..vc.1], refitted, &mut t).map_err(|e| format!("geometry {g}: {e}"))?;
+        own_joints.extend(js.get(g).filter(|_| own_skin).map(|p| (p.at, p.at + 4 * p.n)));
         covered.push(vs);
         let (is, il, ic) = (range(&ds, gs.ib), range(&dl, gl.ib), range(&dc, gc.ib));
         if is != il {
@@ -259,27 +294,39 @@ pub fn merge_shell(stock: (&[u8], &[u8]), larp: (&[u8], &[u8]), copy: (&[u8], &[
         }
         covered.push(is);
     }
-    covered.sort_unstable();
     // the rest of the block: at the same offsets only when the copy kept the original's layout (same size)
     let same = out.len() >= sp.len() && out.len() - sp.len() < 16;
-    let mut at = 0;
-    for (a, b) in covered.iter().copied().chain([(sp.len(), sp.len())]) {
-        if a > at {
-            if same {
-                merge_words(sp, lp, &mut out, at, a, &mut t);
-            } else {
-                t.left += count_left(sp, lp, at, a);
-            }
-        }
-        at = at.max(b);
-    }
+    merge_rest(sp, lp, &mut out, covered, same, &mut t);
     let mut sys = dc.sys.clone();
-    if sys.len() == ds.sys.len() && dl.sys.len() == ds.sys.len() {
-        merge_words(&ds.sys, &dl.sys, &mut sys, 0, ds.sys.len(), &mut t);
-    } else {
-        t.left += count_left(&ds.sys, &dl.sys, 0, ds.sys.len());
-    }
+    let same = sys.len() == ds.sys.len() && dl.sys.len() == ds.sys.len();
+    t.left += own_joints.iter().filter(|_| same).map(|&(a, b)| count_left(&ds.sys, &dl.sys, a, b)).sum::<usize>();
+    merge_rest(&ds.sys, &dl.sys, &mut sys, if same { own_joints } else { Vec::new() }, same, &mut t);
     Ok((sys, out, t))
+}
+
+/// Where a strand's virtual block holds the box around its points: least x, y, z, 0, greatest x, y, z, 0.
+pub const STRAND_BOX: std::ops::Range<usize> = 0x30..0x50;
+
+/// The box in `STRAND_BOX`, when there is one.
+pub fn strand_box(v: &[u8]) -> Option<[[f32; 3]; 2]> {
+    let b = v.get(STRAND_BOX)?;
+    let f = |at: usize| f32::from_le_bytes(b[at..at + 4].try_into().unwrap());
+    let sides = [0, 16].map(|o| [f(o), f(o + 4), f(o + 8)]);
+    (0..3).all(|k| sides[0][k] < sides[1][k]).then_some(sides)
+}
+
+/// The least and greatest x, y, z of the `n` points at `ps`.
+pub fn strand_extent(p: &[u8], ps: usize, n: usize) -> [[f32; 3]; 2] {
+    let mut e = [[f32::INFINITY; 3], [f32::NEG_INFINITY; 3]];
+    for i in 0..n {
+        for k in 0..3 {
+            let at = ps + 8 * i + 2 * k;
+            let x = half_to_float(u16::from_le_bytes([p[at], p[at + 1]]));
+            e[0][k] = e[0][k].min(x);
+            e[1][k] = e[1][k].max(x);
+        }
+    }
+    e
 }
 
 /// A strand resource (`.zsm`): stock, LARP and copy (virtual, physical) blocks. Returns the merged (virtual,
@@ -296,7 +343,8 @@ pub fn merge_strand(stock: (&[u8], &[u8]), larp: (&[u8], &[u8]), copy: (&[u8], &
     }
     let mut t = Tally::default();
     let mut v = copy.0.to_vec();
-    merge_words(stock.0, larp.0, &mut v, 0, stock.0.len(), &mut t);
+    let own_box = strand_box(copy.0);
+    merge_rest(stock.0, larp.0, &mut v, own_box.iter().map(|_| (STRAND_BOX.start, STRAND_BOX.end)).collect(), true, &mut t);
     let (sp, lp) = (stock.1, larp.1);
     let mut p = copy.1.to_vec();
     let (ps, n) = (ps as usize, n as usize);
@@ -315,6 +363,16 @@ pub fn merge_strand(stock: (&[u8], &[u8]), larp: (&[u8], &[u8]), copy: (&[u8], &
         }
         merge_elems(sp, lp, &mut p, at + 6, at + 6, at + 6, 1, 2, &mut t);
         t.moved += 1;
+    }
+    if let Some(sides) = own_box {
+        // each side keeps its distance to the outermost point
+        let (was, is) = (strand_extent(copy.1, ps, n), strand_extent(&p, ps, n));
+        for (s, side) in sides.iter().enumerate() {
+            for (k, x) in side.iter().enumerate() {
+                let at = STRAND_BOX.start + 16 * s + 4 * k;
+                v[at..at + 4].copy_from_slice(&(x + is[s][k] - was[s][k]).to_le_bytes());
+            }
+        }
     }
     Ok((v, p, t))
 }
@@ -503,6 +561,13 @@ mod tests {
         assert_eq!(mp, want);
         assert_eq!(mv, v);
         assert_eq!((t.moved, t.conflicts), (1, 0));
+        // the box around our points follows them, whatever LARP wrote there
+        let boxed = |b: [f32; 8]| [vec![0u8; STRAND_BOX.start], b.iter().flat_map(|x| x.to_le_bytes()).collect(), vec![0u8; 16]].concat();
+        let ours = boxed([0.25, -0.5, -0.25, 0.0, 1.75, 0.25, 1.5, 0.0]);
+        let theirs = boxed([9.0; 8]);
+        let (mv, _, t) = merge_strand((&boxed([0.0; 8]), &s), (&theirs, &l), (&ours, &c)).unwrap();
+        assert_eq!(mv, boxed([0.25, -0.75, -0.25, 0.0, 1.75, 0.25, 1.625, 0.0]));
+        assert_eq!(t.conflicts, 0);
         // another table layout refuses the file
         let mut odd = c.clone();
         odd[0x5C] = 1;

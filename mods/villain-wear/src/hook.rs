@@ -487,6 +487,23 @@ fn join_chain_on(
     }
 }
 
+/// [`join_chain`] for a routine whose 0 return is its own refusal: `before` as in [`hook_entry_chainable_refusing`],
+/// then the rest of the chain through `original`.
+pub fn join_chain_refusing(entry: usize, prologue: &[u8], before: Before, original: &'static AtomicUsize) -> Result<u64, String> {
+    let thunk = alloc_sealed(entry, &chain_thunk(before, original))?;
+    join_chain(entry, prologue, thunk, original)
+}
+
+/// [`refusing_thunk`] with a jump through `original` in place of the one to a fixed address (rax is spent already).
+fn chain_thunk(before: Before, original: &'static AtomicUsize) -> Vec<u8> {
+    let mut code = refusing_thunk(before, &[], 0);
+    code.truncate(code.len() - 14);
+    code.extend([0x48, 0xA1]); // mov rax, [original]
+    code.extend((original.as_ptr() as u64).to_le_bytes());
+    code.extend([0xFF, 0xE0]); // jmp rax
+    code
+}
+
 /// Leaves the chain; `original` stays callable for threads still inside the detour.
 pub fn leave_chain(handle: u64) -> bool {
     crate::host().is_some_and(|host| {
@@ -800,6 +817,10 @@ mod thunk_tests {
         // Second routine at entry + 0x300 (simulating a foreign detour target) and a chained refusing thunk at entry + 0x400.
         let foreign_target = entry + 0x300;
         let chained_thunk = entry_thunk(guard, &[], foreign_target, true);
+        // The link of a host's detour chain at entry + 0x600, with the foreign routine as its original.
+        static ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+        ORIGINAL.store(foreign_target, Ordering::Release);
+        let link_thunk = chain_thunk(guard, &ORIGINAL);
         // SAFETY: inside the page mapped above
         unsafe {
             std::ptr::copy_nonoverlapping(routine.as_ptr(), page as *mut u8, routine.len());
@@ -807,11 +828,13 @@ mod thunk_tests {
             std::ptr::copy_nonoverlapping(thunk.as_ptr(), (entry + 0x100) as *mut u8, thunk.len());
             std::ptr::copy_nonoverlapping(routine.as_ptr(), foreign_target as *mut u8, routine.len());
             std::ptr::copy_nonoverlapping(chained_thunk.as_ptr(), (entry + 0x400) as *mut u8, chained_thunk.len());
+            std::ptr::copy_nonoverlapping(link_thunk.as_ptr(), (entry + 0x600) as *mut u8, link_thunk.len());
             assert_eq!(libc::mprotect(page, 4096, libc::PROT_READ | libc::PROT_EXEC), 0);
         }
         // SAFETY: the hooked routine just built: win64, the ped in rcx, the answer in al
         let dress = unsafe { std::mem::transmute::<usize, unsafe extern "win64" fn(usize) -> u64>(entry) };
         let chained_dress = unsafe { std::mem::transmute::<usize, unsafe extern "win64" fn(usize) -> u64>(entry + 0x400) };
+        let linked_dress = unsafe { std::mem::transmute::<usize, unsafe extern "win64" fn(usize) -> u64>(entry + 0x600) };
         let runs = || RAN.load(std::sync::atomic::Ordering::SeqCst);
         let floor = cac_body_pure::CC_MIN_SIZE;
         // a ped not watched: the routine runs once
@@ -831,10 +854,14 @@ mod thunk_tests {
         assert_eq!(runs(), before + 2);
         // chained refusing thunk: refuses before reaching the foreign detour, lets allowed calls through to it
         assert_eq!(unsafe { chained_dress(0x2_0000) } & 0xFF, 0);
+        // so does a link of a host's chain
+        assert_eq!(unsafe { linked_dress(0x2_0000) } & 0xFF, 0);
         assert_eq!(runs(), before + 2);
         crate::size_guard::forget(0x2_0000);
         assert_eq!(unsafe { chained_dress(other.ptr()) } & 0xFF, 1);
         assert_eq!(runs(), before + 3);
+        assert_eq!(unsafe { linked_dress(other.ptr()) } & 0xFF, 1);
+        assert_eq!(runs(), before + 4);
         // foreign detour validation in `chainable`:
         let long_prologue = [0x90u8; 14];
         // 14-byte jmp [rip+0] with null target (< 0x1_0000): rejected before stub allocation

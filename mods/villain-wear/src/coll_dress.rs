@@ -369,6 +369,11 @@ pub(crate) fn covered(look: &[u32]) -> Vec<u32> {
     if base != 0 && l.len() >= 15 && !l.iter().any(|&i| crate::pswap::wears::item_is_eye(base, i)) {
         l.push(if male { 0x9035_5d25 } else { 0x9b09_8d4e });
     }
+    // and the brows and lashes that belong to the head, when a stored outfit has Lucia's
+    let mut face: Vec<(u32, u32)> = l.iter().map(|&i| (i, 0)).collect();
+    if crate::pswap::wears::right_face(&mut face, usize::from(male)) {
+        l = face.into_iter().map(|p| p.0).collect();
+    }
     // a hairstyle that does not draw here went out with the rest: the lead keeps their own hair, never bald
     let own = pl::LEAD_HAIR.load(Relaxed);
     if had_hair && own != 0 && !bad.contains(&own) && !l.iter().any(|&i| info(i).is_some_and(|(c, _)| c == "Hairstyles")) {

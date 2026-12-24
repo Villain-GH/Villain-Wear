@@ -112,6 +112,49 @@ fn table(who: u32) -> Option<&'static [Part]> {
     }
 }
 
+/// Lucia's own brows, lashes, and the two tints that come with them. No menu row offers the first two.
+const LUCIAS_FACE: [u32; 4] = [0x2e50_b2e8, 0x5305_781b, 0x776b_20b8, 0x72c8_3830];
+const LUCIAS_HEAD: u32 = 0x144e_6ee3;
+/// The worn slots of a head (as `fitness`).
+const HEAD_SLOTS: [u32; 3] = [0x378a_d10c, 0xc43c_d230, 0x6132_6bc9];
+
+pub fn lucias_brows_or_lashes(item: u32) -> bool {
+    LUCIAS_FACE[..2].contains(&item)
+}
+
+/// Saves exist in which another character's outfit holds Lucia's brows and lashes (hairs across the cheeks). Each of
+/// `LUCIAS_FACE` on a head not hers gives way to what belongs there: what `pieces` has in that slot besides, then what
+/// the player chose (`chosen`), then what the first of `looks` with the same head wears there, which may be nothing.
+/// Jason's stock look is always the last of them. A head none of them has: left as it is. True when `pieces` changed.
+pub fn right_face(pieces: &mut Vec<(u32, u32)>, chosen: &[(u32, u32)], looks: &[Vec<(u32, u32)>], slot: &dyn Fn(u32) -> Option<u32>) -> bool {
+    if !pieces.iter().any(|p| lucias_brows_or_lashes(p.0)) {
+        return false;
+    }
+    let is_head = |i: u32| slot(i).is_some_and(|s| HEAD_SLOTS.contains(&s));
+    let Some(head) = pieces.iter().map(|p| p.0).find(|&i| is_head(i)).filter(|&h| h != LUCIAS_HEAD) else { return false };
+    let stock: Vec<(u32, u32)> = JASON.iter().map(|p| (p.item, p.variant)).collect();
+    // a look that has her brows too says nothing about the right ones
+    let own = looks.iter().chain([&stock]).find(|l| l.iter().any(|p| p.0 == head) && !l.iter().any(|p| lucias_brows_or_lashes(p.0)));
+    let before = pieces.clone();
+    for hers in LUCIAS_FACE {
+        let (Some(at), Some(place)) = (pieces.iter().position(|p| p.0 == hers), slot(hers)) else { continue };
+        let there = |l: &[(u32, u32)]| l.iter().copied().find(|p| p.0 != hers && slot(p.0) == Some(place));
+        if there(pieces).is_some() {
+            pieces.remove(at);
+            continue;
+        }
+        match (there(chosen), own) {
+            (Some(p), _) => pieces[at] = p,
+            (None, Some(own)) => match own.iter().copied().find(|p| slot(p.0) == Some(place)) {
+                Some(p) => pieces[at] = p,
+                None => drop(pieces.remove(at)),
+            },
+            (None, None) => {}
+        }
+    }
+    *pieces != before
+}
+
 fn is_child(item: u32) -> bool {
     CHILD_ITEMS.binary_search(&item).is_ok()
 }
@@ -340,6 +383,58 @@ mod tests {
         table(who).unwrap().iter().filter(|p| !skip.contains(&p.place)).map(|p| (p.item, p.variant)).collect()
     }
     const ANATOMY: [Place; 4] = [Place::Face, Place::Head, Place::Upper, Place::Lower];
+
+    #[test]
+    fn brows_and_lashes_follow_the_head() {
+        const HIS: [u32; 4] = [0x025f_155a, 0x5d08_bce5, 0xbdbf_ef4d, 0x1aa4_451f];
+        const JASONS_HEAD: u32 = 0x1ffa_54dc;
+        const RONNYS: [(u32, u32); 3] = [(0xA0, BASE), (0xA1, 5), (0xA2, 6)]; // head, brows, lashes; no tints
+        let slot = |i: u32| {
+            let face = LUCIAS_FACE.iter().position(|&f| f == i).or(HIS.iter().position(|&f| f == i));
+            match i {
+                JASONS_HEAD | LUCIAS_HEAD | 0xA0 | 0xC0 => Some(HEAD_SLOTS[0]),
+                0xA1 | 0xB1 => Some(1),
+                0xA2 => Some(2),
+                _ => face.map(|n| n as u32 + 1),
+            }
+        };
+        let hers = || LUCIAS_FACE.map(|i| (i, BASE));
+        let own = stock(CHAR_JASON, &[]);
+        let body: Vec<_> = own.iter().copied().filter(|p| !HIS.contains(&p.0)).collect();
+        let on = |head: &[(u32, u32)]| head.iter().copied().chain(hers()).collect::<Vec<_>>();
+        let sorted = |mut v: Vec<(u32, u32)>| {
+            v.sort_unstable();
+            v
+        };
+
+        let mut fine = own.clone();
+        assert!(!right_face(&mut fine, &[(0xB1, 7)], &[], &slot), "his own face stays");
+        let mut wrong = on(&body);
+        assert!(right_face(&mut wrong, &[], &[], &slot));
+        assert_eq!(sorted(wrong), sorted(own.clone()));
+        let mut both = on(&own);
+        assert!(right_face(&mut both, &[], &[], &slot));
+        assert_eq!(both, own);
+
+        let mut chosen = on(&body);
+        assert!(right_face(&mut chosen, &[(0xB1, 7)], &[], &slot));
+        assert!(chosen.contains(&(0xB1, 7)) && !chosen.iter().any(|p| p.0 == HIS[0]), "the brows chosen, in their colour");
+        assert!(chosen.contains(&(HIS[1], BASE)), "his own lashes with them");
+
+        // the look he had before, unless it is damaged as well
+        let had: Vec<_> = body.iter().copied().chain([(0xB1, 3)]).collect();
+        let mut before = on(&body);
+        assert!(right_face(&mut before, &[], &[on(&body), had], &slot));
+        assert!(before.contains(&(0xB1, 3)));
+
+        let mut ronny = on(&RONNYS[..1]);
+        assert!(right_face(&mut ronny, &[], &[own.clone(), RONNYS.to_vec()], &slot));
+        assert_eq!(ronny, RONNYS, "another head gets its own, and no tints it never had");
+        let mut unknown = on(&[(0xC0, BASE)]);
+        assert!(!right_face(&mut unknown, &[], &[own.clone()], &slot), "nothing known of that head");
+        let mut lucia = on(&[(LUCIAS_HEAD, BASE)]);
+        assert!(!right_face(&mut lucia, &[], &[own], &slot));
+    }
 
     #[test]
     fn hollow_lucia_gets_her_four_pieces_and_nothing_else() {

@@ -172,19 +172,34 @@ static FAULT_DATA: AtomicUsize = AtomicUsize::new(0);
 /// Bindings no longer live: `(raw_ptr, retired_at_ms)`, freed once `BUSY == 0` and at least `RETIRE_DELAY_MS` elapsed.
 static OLD: Mutex<Vec<(usize, u64)>> = Mutex::new(Vec::new());
 static HOOKED: AtomicBool = AtomicBool::new(false);
-static POSE_HOOK: Mutex<Option<PoseHook>> = Mutex::new(None);
+static POSE_HOOK: Mutex<Option<EntryHook>> = Mutex::new(None);
 /// What [`pose_detour`] calls: the next detour of the chain, or the title's routine.
 static POSE_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
-/// How the pose routine is hooked.
-enum PoseHook {
+/// How a routine other mods hook too is hooked.
+enum EntryHook {
     /// A link of the host's detour chain, beside other mods' links.
     Link(u64),
     /// Our own jump at the entry.
     Patch(crate::hook::Patch),
 }
 
-impl PoseHook {
+impl EntryHook {
+    /// Has `detour` run in the routine's place, as a link of the host's detour chain; without a chain, `after` runs behind
+    /// the routine through our own jump. Also says which.
+    fn place(entry: usize, site: &Site, detour: Routine, original: &AtomicUsize, after: crate::hook::After, what: &'static str) -> Result<(Self, String), String> {
+        let alone = match crate::hook::join_chain(entry, site.bytes, detour as *const () as usize, original) {
+            Ok(link) => return Ok((Self::Link(link), " (in the host's detour chain)".to_owned())),
+            Err(why) => why,
+        };
+        let (patch, chained) = crate::hook::hook_entry_after_chainable(entry, site.bytes, after, what)?;
+        let patches = [patch];
+        crate::hook::write_live(&patches).map_err(|f| format!("{} (modified={})", f.reason, f.modified))?;
+        let [patch] = patches;
+        let onto = if chained { "chained onto existing detour; " } else { "" };
+        Ok((Self::Patch(patch), format!(" ({onto}{alone})")))
+    }
+
     fn remove(&self) -> bool {
         match self {
             Self::Link(handle) => crate::hook::leave_chain(*handle),
@@ -538,7 +553,10 @@ static HL_SKEL: AtomicUsize = AtomicUsize::new(0);
 static HL_OWNER: AtomicUsize = AtomicUsize::new(0);
 static HL_FAULTS: AtomicU32 = AtomicU32::new(0);
 static HL: SpinLock<HlState> = SpinLock::new(HlState::new());
-static HL_PATCHES: Mutex<Vec<crate::hook::Patch>> = Mutex::new(Vec::new());
+static HL_HOOKS: Mutex<Vec<EntryHook>> = Mutex::new(Vec::new());
+/// What [`pose_job_detour`] and [`copy_job_detour`] call, as `POSE_ORIGINAL`.
+static POSE_JOB_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
+static COPY_JOB_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 
 /// Root bone translation Z address inside a title animation frame (Modmee 0.41.1 `jiggle.inc:388-395` `hl_frame_z`).
 #[inline]
@@ -736,61 +754,62 @@ fn install_hl_hooks(base: usize) {
     if HL_STATE.compare_exchange(0, 3, AcqRel, Acquire).is_err() {
         return;
     }
-    if !site_ok(base, &S_POSE_JOB) || !site_ok(base, &S_COPY_JOB) {
-        HL_STATE.store(2, Release);
-        note("hl_hook_off", "job site byte check failed; frame-copy hip-lift disabled");
-        return;
-    }
-    let p_pose = match crate::hook::hook_entry_after(base + S_POSE_JOB.rva, S_POSE_JOB.bytes, pose_job_after, "face_hl_pose_job") {
-        Ok(p) => p,
-        Err(why) => {
-            HL_STATE.store(2, Release);
-            note_with("hl_hook_off", || format!("pose_job: {why}"));
-            return;
-        }
-    };
-    let p_copy = match crate::hook::hook_entry_after(base + S_COPY_JOB.rva, S_COPY_JOB.bytes, copy_job_after, "face_hl_copy_job") {
-        Ok(p) => p,
-        Err(why) => {
-            HL_STATE.store(2, Release);
-            note_with("hl_hook_off", || format!("copy_job: {why}"));
-            return;
-        }
-    };
-    let patches = [p_pose, p_copy];
-    match crate::hook::write_live(&patches) {
-        Ok(_) => {
+    let (pose_at, copy_at) = (base + S_POSE_JOB.rva, base + S_COPY_JOB.rva);
+    let placed = EntryHook::place(pose_at, &S_POSE_JOB, pose_job_detour, &POSE_JOB_ORIGINAL, pose_job_after, "face_hl_pose_job")
+        .map_err(|why| format!("pose_job: {why}"))
+        .and_then(|(pose, pose_how)| match EntryHook::place(copy_at, &S_COPY_JOB, copy_job_detour, &COPY_JOB_ORIGINAL, copy_job_after, "face_hl_copy_job") {
+            Ok((copy, copy_how)) => Ok((vec![pose, copy], format!("in place at pose={pose_at:#x}{pose_how} copy={copy_at:#x}{copy_how}"))),
+            Err(why) => {
+                pose.remove();
+                Err(format!("copy_job: {why}"))
+            }
+        });
+    match placed {
+        Ok((hooks, how)) => {
             if UNLOADING.load(Acquire) {
-                let undo: Vec<_> = patches.iter().map(crate::hook::undo).collect();
-                let _ = crate::hook::write_live(&undo);
+                hooks.iter().for_each(|h| {
+                    h.remove();
+                });
                 HL_STATE.store(2, Release);
                 return;
             }
-            if let Ok(mut g) = HL_PATCHES.lock() {
-                g.clear();
-                g.extend(patches);
+            if let Ok(mut g) = HL_HOOKS.lock() {
+                *g = hooks;
             }
             HL_STATE.store(1, Release);
-            note_with("hl_hook", || format!("in place at pose={:#x} copy={:#x}", base + S_POSE_JOB.rva, base + S_COPY_JOB.rva));
+            note_with("hl_hook", || how);
         }
-        Err(f) => {
+        Err(why) => {
             HL_STATE.store(2, Release);
-            note_with("hl_hook_off", || format!("{} (modified={})", f.reason, f.modified));
+            note_with("hl_hook_off", || why);
         }
     }
 }
 
-/// The pose routine takes three register arguments: the skeleton, the animation frame and its tracks.
-type Pose = unsafe extern "win64" fn(usize, usize, usize) -> usize;
+/// The routines hooked here take register arguments only: the pose routine the skeleton, the animation frame and its
+/// tracks, the two jobs their record.
+type Routine = unsafe extern "win64" fn(usize, usize, usize, usize) -> usize;
 
-/// Our link in the host's detour chain: the routine first (through any other mod's link), then our part.
-unsafe extern "win64" fn pose_detour(skel: usize, frame: usize, tracks: usize) -> usize {
-    // SAFETY: the host sets the original before this link goes live, and it stays callable after the link is removed.
-    let original = unsafe { std::mem::transmute::<usize, Pose>(POSE_ORIGINAL.load(Acquire)) };
+/// A link in the host's detour chain: the routine first (through any other mod's link), then `after`.
+unsafe fn run_chain(original: &AtomicUsize, args: [usize; 4], after: crate::hook::After) -> usize {
+    // SAFETY: the host sets the original before a link goes live, and it stays callable after the link is removed.
+    let original = unsafe { std::mem::transmute::<usize, Routine>(original.load(Acquire)) };
     // SAFETY: the title's own arguments, passed on unchanged.
-    let answer = unsafe { original(skel, frame, tracks) };
-    unsafe { pose_cb(skel) };
+    let answer = unsafe { original(args[0], args[1], args[2], args[3]) };
+    unsafe { after(args[0]) };
     answer
+}
+
+unsafe extern "win64" fn pose_detour(a: usize, b: usize, c: usize, d: usize) -> usize {
+    unsafe { run_chain(&POSE_ORIGINAL, [a, b, c, d], pose_cb) }
+}
+
+unsafe extern "win64" fn pose_job_detour(a: usize, b: usize, c: usize, d: usize) -> usize {
+    unsafe { run_chain(&POSE_JOB_ORIGINAL, [a, b, c, d], pose_job_after) }
+}
+
+unsafe extern "win64" fn copy_job_detour(a: usize, b: usize, c: usize, d: usize) -> usize {
+    unsafe { run_chain(&COPY_JOB_ORIGINAL, [a, b, c, d], copy_job_after) }
 }
 
 /// The pose hook's callback: after the title posed `skel`, on whatever thread posed it.
@@ -993,10 +1012,6 @@ fn rd(a: usize) -> Option<usize> {
     crate::mem::u64(a).map(|v| v as usize).filter(|v| *v >= 0x10000)
 }
 
-fn site_ok(base: usize, s: &Site) -> bool {
-    let mut b = vec![0u8; s.bytes.len()];
-    crate::mem::bytes(base + s.rva, &mut b) && b == s.bytes
-}
 
 fn call_site_ok(base: usize, s: &Site) -> bool {
     let mut b = vec![0u8; s.bytes.len()];
@@ -1524,19 +1539,13 @@ pub fn unload() {
         }
     }
     if let Ok(mut g) = POSE_HOOK.try_lock() {
-        if g.as_ref().is_some_and(PoseHook::remove) {
+        if g.as_ref().is_some_and(EntryHook::remove) {
             *g = None;
             HOOKED.store(false, Release);
         }
     }
-    let hl_undo: Vec<crate::hook::Patch> = HL_PATCHES
-        .try_lock()
-        .map(|p| p.iter().map(crate::hook::undo).collect())
-        .unwrap_or_default();
-    if !hl_undo.is_empty() && crate::hook::write_live(&hl_undo).is_ok() {
-        if let Ok(mut p) = HL_PATCHES.try_lock() {
-            p.clear();
-        }
+    if let Ok(mut hooks) = HL_HOOKS.try_lock() {
+        hooks.retain(|h| !h.remove());
     }
     let deadline = std::time::Instant::now() + std::time::Duration::from_millis(50);
     while BUSY.load(Acquire) != 0 && std::time::Instant::now() < deadline {
@@ -1801,17 +1810,7 @@ fn install_hook(base: usize) -> Result<(), String> {
         return Ok(());
     }
     let entry = base + S_SKEL_POSE.rva;
-    let (hook, how) = match crate::hook::join_chain(entry, S_SKEL_POSE.bytes, pose_detour as *const () as usize, &POSE_ORIGINAL) {
-        Ok(handle) => (PoseHook::Link(handle), " (in the host's detour chain)".to_owned()),
-        Err(alone) => {
-            let (patch, chained) = crate::hook::hook_entry_after_chainable(entry, S_SKEL_POSE.bytes, pose_cb, "face_pose_hook")?;
-            let patches = [patch];
-            crate::hook::write_live(&patches).map_err(|f| format!("{} (modified={})", f.reason, f.modified))?;
-            let [patch] = patches;
-            let onto = if chained { "chained onto existing detour; " } else { "" };
-            (PoseHook::Patch(patch), format!(" ({onto}{alone})"))
-        }
-    };
+    let (hook, how) = EntryHook::place(entry, &S_SKEL_POSE, pose_detour, &POSE_ORIGINAL, pose_cb, "face_pose_hook")?;
     if UNLOADING.load(Acquire) {
         hook.remove();
         return Err("unloading".to_string());

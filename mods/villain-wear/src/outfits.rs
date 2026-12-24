@@ -76,9 +76,16 @@ struct Live {
     story_due: bool,
     /// Reading was tried for `model` this opening (a failure other than a fault is tried again at the next opening).
     tried: bool,
+    /// Looks without pieces are read again (`ol::incomplete`): when, and how often still this opening.
+    again_at: u64,
+    again_left: u8,
 }
 
-static LIVE: Mutex<Live> = Mutex::new(Live { open: false, model: 0, reader: None, story_due: false, tried: false });
+/// Reads again of one character's looks per menu opening, and the time between them.
+const AGAIN: u8 = 5;
+const AGAIN_MS: u64 = 2000;
+
+static LIVE: Mutex<Live> = Mutex::new(Live { open: false, model: 0, reader: None, story_due: false, tried: false, again_at: 0, again_left: AGAIN });
 /// Why outfits are off for the session (a fault), sticky.
 static OFF: Mutex<Option<String>> = Mutex::new(None);
 
@@ -278,6 +285,7 @@ pub fn tick() {
         l.open = true;
         l.story_due = true;
         l.tried = false;
+        (l.again_at, l.again_left) = (0, AGAIN);
     }
     let edited = edited_model();
     if edited == 0 {
@@ -301,6 +309,7 @@ pub fn tick() {
         l.reader = None;
         l.tried = false;
         l.story_due = true;
+        (l.again_at, l.again_left) = (0, AGAIN);
     }
     let have = table_is(model, &Status::Ready);
     if !have && l.reader.is_none() && !l.tried {
@@ -317,10 +326,18 @@ pub fn tick() {
             }
         }
     }
+    // the title did not have the looks' files at the last read: again, with the cards left as they are meanwhile
+    let now = crate::preview_copy::now_ms();
+    if l.reader.is_none() && l.again_left > 0 && now >= l.again_at && ol::OUTFITS.lock().is_ok_and(|t| t.model == model && ol::incomplete(&t)) {
+        l.again_left -= 1;
+        l.again_at = now + AGAIN_MS;
+        l.reader = begin(model).ok();
+    }
     if let Some(r) = l.reader.as_mut() {
         let mut env = GameRead { faulted: false };
         let Some(done) = r.step(LOOKS_PER_TICK, &mut env) else { return };
         l.reader = None;
+        l.again_at = now + AGAIN_MS;
         if env.faulted {
             let why = done.as_ref().err().cloned().unwrap_or_else(|| "a game call faulted".into());
             emit("outfit_fault", &[("model", pl::hex64(model)), ("why", pl::clean(&why))]);
@@ -336,8 +353,15 @@ pub fn tick() {
                 new.entries.retain(|e| !matches!(e.source, Source::Look { index: 1, .. }));
             }
         }
-        if let Some(s) = swap {
-            ol::swap_titles(&mut new.entries, s.name);
+        // a lead's own outfits have names of their own; anyone else's are named after them, on a lead or played as they are
+        if crate::target_logic::male_of_model(model).is_none() {
+            if let Some(name) = crate::overlay::person_name(model).or_else(|| swap.map(|s| s.name.to_string())) {
+                ol::swap_titles(&mut new.entries, &name);
+            }
+        }
+        let old = table();
+        if old.model == model && !matches!(old.status, Status::Reading) && ol::filled(&new) <= ol::filled(&old) {
+            return; // read again, nothing more
         }
         match &new.status {
             Status::Ready => {

@@ -97,6 +97,10 @@ static UNLOADING: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicU32 = AtomicU32::new(0);
 static EVERY_FRAME_HOOKED: AtomicBool = AtomicBool::new(false);
 static PATCHES: Mutex<Vec<Patch>> = Mutex::new(Vec::new());
+/// Our link in the host's detour chain on the dress routine; None when it is hooked with a jump of our own.
+static DRESS_LINK: Mutex<Option<u64>> = Mutex::new(None);
+/// What the link goes on to: the next detour of the chain, or the title's routine.
+static DRESS_ORIGINAL: AtomicUsize = AtomicUsize::new(0);
 static WEARS_SAID: AtomicU64 = AtomicU64::new(0);
 
 struct BusyGuard;
@@ -1115,6 +1119,7 @@ impl Lead {
             if let Some(pieces) = look_pieces(appearance) {
                 if made_on(&pieces) == Some(self.index) && settings::wardrobe(self.index) != Wardrobe::Off {
                     see_title_hair(self.index, &pieces);
+                    self.pieces_again();
                     let worn = self.wearing_pieces.try_lock().ok()?.clone();
                     let pick = crate::player_wear::picked_hairstyle(self.key);
                     let code = crate::overlay::body_of_key(settings::character(self.index).key).map_or(0, body_code);
@@ -1195,9 +1200,19 @@ impl Lead {
 
     /// How many pieces of the look the lead wears `pieces` holds, and how many that look has.
     fn of_worn(&self, pieces: &[(u32, u32)]) -> (usize, usize) {
+        self.pieces_again();
         match self.wearing_pieces.try_lock() {
             Ok(worn) => (worn.iter().filter(|p| pieces.contains(p)).count(), worn.len()),
             Err(_) => (0, 0),
+        }
+    }
+
+    /// A look taken before its files are in reads as no pieces (the start of every session): read again when needed, or
+    /// the guard lets outfits without a body through until the next pick.
+    fn pieces_again(&self) {
+        let look = self.look.load(Relaxed);
+        if look != 0 && self.wearing_pieces.try_lock().is_ok_and(|p| p.is_empty()) {
+            self.note_pieces(look, "");
         }
     }
 
@@ -1347,12 +1362,21 @@ pub(crate) fn compose(asked: *const u8) -> Result<Option<Pieces>, String> {
     out
 }
 
+/// What `look_pieces` read of the look at `asked` before.
+fn seen_pieces(asked: usize) -> Option<Pieces> {
+    let key = (mem::u32(asked)?, mem::u32(asked + 4)?);
+    PIECES_SEEN.try_lock().ok()?.get(&key).cloned().flatten()
+}
+
 /// The pieces of the look at `asked` ({component, wardrobe} pairs), opened with the game's own
 /// composer under its lock: a state of our own, emptied, the look added, its entry read (the
 /// count at `+0x4c`, the pairs behind `+0x50`), the state emptied and given back. Kept for the
 /// session by look id and filed hash, and written to the log the first time. `None`: the look
 /// could not be read.
 fn look_pieces(asked: u64) -> Option<Pieces> {
+    if let Some(pieces) = seen_pieces(asked as usize) {
+        return Some(pieces);
+    }
     // One read for both words.
     let mut head = [0u8; 8];
     if !mem::bytes(asked as usize, &mut head) {
@@ -1360,11 +1384,6 @@ fn look_pieces(asked: u64) -> Option<Pieces> {
     }
     let id = u32::from_le_bytes([head[0], head[1], head[2], head[3]]);
     let filed = u32::from_le_bytes([head[4], head[5], head[6], head[7]]);
-    if let Ok(seen) = PIECES_SEEN.try_lock() {
-        if let Some(pieces) = seen.get(&(id, filed)) {
-            return pieces.clone();
-        }
-    }
     let pieces = match compose(asked as *const u8) {
         Ok(p) => p,
         Err(why) => {
@@ -1547,7 +1566,7 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
         KEPT_STATE.store(0, Release);
     }
     let wearing = lead.wearing();
-    if !crate::player_wear::busy() {
+    if !crate::player_wear::busy_on(lead.index) {
         let look = lead.worn(regs.rdx);
         note_handed(regs, look);
         match look {
@@ -1567,7 +1586,7 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
         note_handed(regs, None);
     }
     let own_dress = HANDING.load(Relaxed);
-    if !wearing && !own_dress && !crate::player_wear::busy() {
+    if !wearing && !own_dress && !crate::player_wear::busy_on(lead.index) {
         dress_gate(regs);
     }
     // Cutscene eyes (owner 12-13) + Lead-scope player eyes: swap the vanilla eye item for the private eye child
@@ -1579,28 +1598,26 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
     let eye_eligible = lp >= 0x1_0000
         && (regs.rcx != lp || wearing || lead_eye_active)
         && mem::u64(lp as usize + 0x20) == record;
-    if eye_eligible {
-        if let Some(look) = eye_look(lead, regs.rdx) {
-            let hand = hand_over(title_takes(regs, look as usize), regs.rcx == lp, own_dress);
-            if EYE_LOOK_SAID.fetch_add(1, Relaxed) < 40 {
-                say(format_args!("eye colour: ped {:#x} of {}'s model is dressed in look {:#010x} filed {:#010x} with the eye child in it (instead of look {:#010x}): {}", regs.rcx, lead.name, mem::u32(look as usize).unwrap_or(0), mem::u32(look as usize + 4).unwrap_or(0), mem::u32(regs.rdx as usize).unwrap_or(0), match hand {
-                    HandOver::Now => "now",
-                    HandOver::Later => "the title's own outfit goes on first, this one once its files are in",
-                    HandOver::Never => "not now, its files are not in: the title's own outfit goes on",
-                }));
+    if let Some(look) = face_look(lead, regs.rdx, eye_eligible) {
+        let hand = hand_over(title_takes(regs, look as usize), regs.rcx == lp, own_dress);
+        if EYE_LOOK_SAID.fetch_add(1, Relaxed) < 40 {
+            say(format_args!("face: ped {:#x} of {}'s model is dressed in look {:#010x} filed {:#010x} with the right face in it (instead of look {:#010x}): {}", regs.rcx, lead.name, mem::u32(look as usize).unwrap_or(0), mem::u32(look as usize + 4).unwrap_or(0), mem::u32(regs.rdx as usize).unwrap_or(0), match hand {
+                HandOver::Now => "now",
+                HandOver::Later => "the title's own outfit goes on first, this one once its files are in",
+                HandOver::Never => "not now, its files are not in: the title's own outfit goes on",
+            }));
+        }
+        match hand {
+            HandOver::Now => {
+                regs.rdx = look;
+                note_handed(regs, None);
             }
-            match hand {
-                HandOver::Now => {
-                    regs.rdx = look;
-                    note_handed(regs, None);
+            HandOver::Later => {
+                if let Ok(mut h) = HANDED.try_lock() {
+                    *h = Some((regs.rcx, look as usize, HANDED_WAIT_TICKS));
                 }
-                HandOver::Later => {
-                    if let Ok(mut h) = HANDED.try_lock() {
-                        *h = Some((regs.rcx, look as usize, HANDED_WAIT_TICKS));
-                    }
-                }
-                HandOver::Never => {}
             }
+            HandOver::Never => {}
         }
     }
 }
@@ -1856,11 +1873,13 @@ static GATE_SAID: AtomicU64 = AtomicU64::new(0);
 /// Looks made for the cutscene eye: the asked look's (id, filed), the state of ours the made look lives in (0: the look
 /// holds no eye item, nothing was made) and the 16 bytes of the made look.
 static EYE_LOOKS: Mutex<Vec<((u32, u32), u32, usize)>> = Mutex::new(Vec::new());
+/// As `EYE_LOOKS`, for peds that never wear the player's eye colour.
+static FACE_LOOKS: Mutex<Vec<((u32, u32), u32, usize)>> = Mutex::new(Vec::new());
 static EYE_LOOK_SAID: AtomicU64 = AtomicU64::new(0);
 /// States of ours kept for made looks at most; the oldest is given back first.
 const EYE_LOOKS_MAX: usize = 6;
 
-/// Releases every composer state held in `EYE_LOOKS` and `LEADS[*].skin_state` under the game's composer lock
+/// Releases every composer state held in `EYE_LOOKS`, `FACE_LOOKS` and `LEADS[*].skin_state` under the game's composer lock
 /// (fault-guarded), zeros `dress_retry`, and clears per-session hook trackers before save-load teardown.
 pub fn on_save_load() {
     crate::dress_gate::clear();
@@ -1872,7 +1891,7 @@ pub fn on_save_load() {
     KEPT_STATE.store(0, Release);
     READY_EARLY_AT.store(0, Relaxed);
     let mut states: Vec<u32> = Vec::new();
-    for looks in [&EYE_LOOKS, &WARDROBE_LOOKS] {
+    for looks in [&EYE_LOOKS, &FACE_LOOKS, &WARDROBE_LOOKS] {
         let mut made = looks.lock().unwrap_or_else(|e| e.into_inner());
         states.extend(made.iter().filter_map(|&(_, st, _)| (st != 0).then_some(st)));
         made.clear();
@@ -1933,10 +1952,37 @@ fn fallback_eye_for(lead: &Lead, base: usize) -> u32 {
     if lead.index == 1 { 0x9035_5d25 } else { 0x9b09_8d4e }
 }
 
-/// While the player's eye colour is on (or when a saved look is missing its eye item because a previous save
-/// dropped a runtime-only `0xfffb00c0+` eye child): returns a composed look with the restored/swapped eye item
-/// made in a state of ours as the base skin is (the game's own states are never changed). Kept per look.
-fn eye_look(lead: &Lead, asked: u64) -> Option<u64> {
+/// Whose choices and first look go on lead `index`: the character they wear, or their own.
+fn face_key(index: usize) -> u64 {
+    match settings::character(index).key {
+        key if key != 0 && !settings::restore() => key,
+        _ => LEADS[index].key,
+    }
+}
+
+/// [`crate::story_body_logic::right_face`] for lead `index`, from what is known of the heads the leads wear.
+pub(crate) fn right_face(pieces: &mut Vec<(u32, u32)>, index: usize) -> bool {
+    let base = crate::preview_copy::base();
+    if base == 0 || !pieces.iter().any(|p| crate::story_body_logic::lucias_brows_or_lashes(p.0)) {
+        return false;
+    }
+    let key = face_key(index);
+    let mut looks = vec![crate::player_wear::first_look(key)];
+    for lead in &LEADS {
+        looks.extend([&lead.look, &lead.own_look].map(|l| l.load(Relaxed)).into_iter().filter(|&l| l != 0).filter_map(|l| {
+            // the menu asks from its own thread, where the title's composer is not ours to use: what was read before
+            if on_game_thread() { look_pieces(l as u64) } else { seen_pieces(l) }
+        }));
+    }
+    crate::story_body_logic::right_face(pieces, &crate::player_wear::chosen_face(key), &looks, &|i| cat_of(base, i))
+}
+
+/// The look with the face put right: the head's own brows and lashes for Lucia's, and with `eyes` the player's eye colour
+/// (or the eye item a saved look is missing because a previous save dropped a runtime-only `0xfffb00c0+` eye child).
+/// Made in a state of ours as the base skin is (the game's own states are never changed). Kept per look; None when
+/// nothing is to change.
+fn face_look(lead: &Lead, asked: u64, eyes: bool) -> Option<u64> {
+    let looks = if eyes { &EYE_LOOKS } else { &FACE_LOOKS };
     let base = BASE.load(Relaxed);
     if crate::vise_link::save_loading(base) {
         return None;
@@ -1944,10 +1990,12 @@ fn eye_look(lead: &Lead, asked: u64) -> Option<u64> {
     if asked < 0x1_0000 {
         return None;
     }
-    let eye_on = crate::add_items::EYE_ON.load(Relaxed);
-    let key = (mem::u32(asked as usize)?, mem::u32(asked as usize + 4)?);
+    let eye_on = eyes && crate::add_items::EYE_ON.load(Relaxed);
+    // other brows chosen: made anew
+    let chosen = crate::player_wear::chosen_face(face_key(lead.index)).iter().fold(0u32, |h, p| (h ^ p.0 ^ p.1.rotate_left(7)).wrapping_mul(0x0100_0193));
+    let key = (mem::u32(asked as usize)?, mem::u32(asked as usize + 4)? ^ chosen);
     {
-        let Ok(made) = EYE_LOOKS.try_lock() else {
+        let Ok(made) = looks.try_lock() else {
             return None;
         };
         if let Some(&(_, state, look)) = made.iter().find(|m| m.0 == key) {
@@ -1964,7 +2012,11 @@ fn eye_look(lead: &Lead, asked: u64) -> Option<u64> {
     } else {
         whole.clone()
     };
-    if whole.len() >= 15 && !whole.iter().any(|&(id, _)| item_is_eye(base, id)) {
+    if right_face(&mut pieces, lead.index) {
+        let new: Pieces = pieces.iter().copied().filter(|p| !whole.contains(p)).collect();
+        say(format_args!("{}: look {:08x} holds Lucia's brows or lashes on another head, the right ones go on: {}", lead.name, key.0, shown(&new)));
+    }
+    if eyes && whole.len() >= 15 && !whole.iter().any(|&(id, _)| item_is_eye(base, id)) {
         let raw_eye = fallback_eye_for(lead, base);
         let eff_eye = if eye_on {
             crate::add_items::eye_swap(raw_eye).unwrap_or(raw_eye)
@@ -1978,22 +2030,25 @@ fn eye_look(lead: &Lead, asked: u64) -> Option<u64> {
         ));
     }
     if pieces == whole {
-        if let Ok(mut made) = EYE_LOOKS.try_lock() {
-            made.push((key, 0, 0));
+        // the look of another head may only be readable later
+        if !whole.iter().any(|p| crate::story_body_logic::lucias_brows_or_lashes(p.0)) {
+            if let Ok(mut made) = looks.try_lock() {
+                made.push((key, 0, 0));
+            }
         }
         return None;
     }
     // the oldest made look gives its state back when the kept ones are as many as allowed
-    let evicted = EYE_LOOKS.try_lock().ok().and_then(|mut m| if m.iter().filter(|e| e.1 != 0).count() >= EYE_LOOKS_MAX { m.iter().position(|e| e.1 != 0).map(|i| m.remove(i)) } else { None });
-    let made = make_look(&pieces, key.1 ^ 0x5a5a_0016, evicted.map(|e| e.1), false);
+    let evicted = looks.try_lock().ok().and_then(|mut m| if m.iter().filter(|e| e.1 != 0).count() >= EYE_LOOKS_MAX { m.iter().position(|e| e.1 != 0).map(|i| m.remove(i)) } else { None });
+    let made = make_look(&pieces, key.1 ^ if eyes { 0x5a5a_0016 } else { 0x5a5a_0018 }, evicted.map(|e| e.1), false);
     let (made_ok, state_used, out) = match made {
         Some((st, bytes)) => (true, st, Sixteen(bytes)),
         None => (false, 0, Sixteen([0; 16])),
     };
-    say(format_args!("eye colour: look {:#010x} filed {:#010x}: {} pieces, eye child put in: {}", key.0, key.1, pieces.len(), if made_ok { format!("made {:02x?}", &out.0[..12]) } else { "no look came of it".to_string() }));
+    say(format_args!("face: look {:#010x} filed {:#010x}: {} pieces, face put right: {}", key.0, key.1, pieces.len(), if made_ok { format!("made {:02x?}", &out.0[..12]) } else { "no look came of it".to_string() }));
     let keep: &'static mut Sixteen = Box::leak(Box::new(Sixteen(out.0)));
     let ptr = keep.0.as_ptr() as usize;
-    if let Ok(mut made) = EYE_LOOKS.try_lock() {
+    if let Ok(mut made) = looks.try_lock() {
         // a failed make is not tried again for this look
         made.push((key, if made_ok { state_used } else { 0 }, ptr));
     }
@@ -2217,7 +2272,7 @@ fn handed_tick() {
     };
     if let Some((ped, look)) = ready {
         HANDING.store(true, Relaxed);
-        dress_in(ped, look, if is_eye_made(look) { "their outfit with the eye child in it" } else { "the title's outfit on the character played" });
+        dress_in(ped, look, if is_eye_made(look) { "their outfit with the right face in it" } else { "the title's outfit on the character played" });
         HANDING.store(false, Relaxed);
     }
 }
@@ -2369,7 +2424,7 @@ fn is_wardrobe_made(appearance: u64) -> bool {
 
 /// Whether the look at `look` is one of ours with the eye child in it (`eye_look`).
 fn is_eye_made(look: usize) -> bool {
-    EYE_LOOKS.try_lock().is_ok_and(|m| m.iter().any(|e| e.1 != 0 && e.2 == look))
+    [&EYE_LOOKS, &FACE_LOOKS].iter().any(|looks| looks.try_lock().is_ok_and(|m| m.iter().any(|e| e.1 != 0 && e.2 == look)))
 }
 
 /// Gives our own composer states back under the game's composer lock, fault-guarded.
@@ -2959,25 +3014,23 @@ unsafe extern "win64" fn build_entered(regs: *mut Regs) {
     // on built lead/clone peds matching the local player's model whenever Lead-scope eye colour is active.
     let lp = local_player();
     let lead_rec = lead.record.load(Relaxed) as u64;
-    if lp >= 0x1_0000
+    let eyes = lp >= 0x1_0000
         && lead_rec >= 0x1_0000
         && mem::u64(lp as usize + 0x20) == Some(lead_rec)
         && !crate::eye_colour::is_global_scope()
-        && crate::add_items::EYE_ON.load(Relaxed)
-    {
-        // a ped is not built in a look whose files are not in: its own dress asks again (`outfit_entered`)
-        if let Some(look) = eye_look(lead, regs.rdx).filter(|&l| is_resident(l as usize)) {
-            if EYE_LOOK_SAID.fetch_add(1, Relaxed) < 40 {
-                say(format_args!(
-                    "eye colour: built {} ped in look {:#010x} filed {:#010x} with the eye child in it (instead of look {:#010x})",
-                    lead.name,
-                    mem::u32(look as usize).unwrap_or(0),
-                    mem::u32(look as usize + 4).unwrap_or(0),
-                    mem::u32(regs.rdx as usize).unwrap_or(0),
-                ));
-            }
-            regs.rdx = look;
+        && crate::add_items::EYE_ON.load(Relaxed);
+    // a ped is not built in a look whose files are not in: its own dress asks again (`outfit_entered`)
+    if let Some(look) = face_look(lead, regs.rdx, eyes).filter(|&l| is_resident(l as usize)) {
+        if EYE_LOOK_SAID.fetch_add(1, Relaxed) < 40 {
+            say(format_args!(
+                "face: built {} ped in look {:#010x} filed {:#010x} with the right face in it (instead of look {:#010x})",
+                lead.name,
+                mem::u32(look as usize).unwrap_or(0),
+                mem::u32(look as usize + 4).unwrap_or(0),
+                mem::u32(regs.rdx as usize).unwrap_or(0),
+            ));
         }
+        regs.rdx = look;
     }
 }
 
@@ -3172,15 +3225,7 @@ pub fn install(base: usize) -> Result<(), String> {
         return Err("unloading".into());
     }
     BASE.store(base, Relaxed);
-    // The dress routine is one other mods hook too (Modmee's dress gate puts a jump at its entry, VISE-style
-    // loaders detour it): chain in front of a detour found there, like the script host does, and say which it was.
-    // It returns al 1 when the dress is queued and 0 when refused (null ped, full queue, no draw proxy...): the hook
-    // may refuse the same way (size_guard).
-    let (dress, chained) =
-        crate::hook::hook_entry_chainable_refusing(base + APPLY_OUTFIT, &APPLY_OUTFIT_PROLOGUE, outfit_entered, "dress hook")?;
-    say(format_args!("dress hook: {}", if chained { "another tool's detour was at the entry: chained in front of it" } else { "the entry was the title's own: hooked directly" }));
     let mut patches: Vec<Patch> = vec![
-        dress,
         hook::hook_entry(base + BUILD_PED, &BUILD_PED_PROLOGUE, build_entered, "build hook")?,
         // The call site is checked against the routine's address, so it is made before the
         // entry above is written (the call's bytes do not change).
@@ -3203,13 +3248,35 @@ pub fn install(base: usize) -> Result<(), String> {
         Ok(patch) => patches.push(patch),
         Err(why) => say(format_args!("test 13: the hook on merge-states was not placed: {why}")),
     }
-    hook::write_live(&patches)?;
+    // The dress routine is one other mods hook too: a link of the host's detour chain where it has one. Else a jump at
+    // the entry, in front of a detour found there (Modmee's dress gate, VISE-style loaders).
+    // It returns al 1 when the dress is queued and 0 when refused (null ped, full queue, no draw proxy...): the hook
+    // may refuse the same way (size_guard). Last, as a link is live at once.
+    let dress = base + APPLY_OUTFIT;
+    let link = match crate::hook::join_chain_refusing(dress, &APPLY_OUTFIT_PROLOGUE, outfit_entered, &DRESS_ORIGINAL) {
+        Ok(link) => {
+            say(format_args!("dress hook: in the host's detour chain"));
+            Some(link)
+        }
+        Err(alone) => {
+            let (patch, chained) = crate::hook::hook_entry_chainable_refusing(dress, &APPLY_OUTFIT_PROLOGUE, outfit_entered, "dress hook")?;
+            say(format_args!("dress hook: {} ({alone})", if chained { "another tool's detour was at the entry: chained in front of it" } else { "the entry was the title's own: hooked directly" }));
+            patches.push(patch);
+            None
+        }
+    };
+    *DRESS_LINK.lock().unwrap_or_else(|e| e.into_inner()) = link;
+    if let Err(why) = hook::write_live(&patches) {
+        leave_dress_chain();
+        return Err(why);
+    }
     if UNLOADING.load(Acquire) {
+        leave_dress_chain();
         let undo: Vec<Patch> = patches.iter().map(crate::hook::undo).collect();
         let _ = hook::write_live(&undo);
         return Err("unloading".into());
     }
-    let count = patches.len();
+    let count = patches.len() + usize::from(link.is_some());
     if let Ok(mut g) = PATCHES.lock() {
         *g = patches;
     }
@@ -3218,10 +3285,19 @@ pub fn install(base: usize) -> Result<(), String> {
     Ok(())
 }
 
+fn leave_dress_chain() {
+    if let Ok(mut link) = DRESS_LINK.try_lock() {
+        if link.is_some_and(crate::hook::leave_chain) {
+            *link = None;
+        }
+    }
+}
+
 /// Restores all Protagonist Swap hooks and waits briefly for any in-flight hook callback to exit before unload.
 pub fn unload() {
     UNLOADING.store(true, Release);
     EVERY_FRAME_HOOKED.store(false, Release);
+    leave_dress_chain();
     let undo: Vec<Patch> = PATCHES
         .try_lock()
         .map(|p| p.iter().map(crate::hook::undo).collect())

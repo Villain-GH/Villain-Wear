@@ -1194,7 +1194,7 @@ mod tests {
         assert!(pass_picks(&state, &[]).is_empty());
     }
 
-    /// The fur copy set as shipped (data/villain-wear-furcopies, untracked: built by tools/furcopy and
+    /// The fur copy set as shipped (data/villain-wear-furcopies: built by tools/furcopy and
     /// tools/strandcopy): every list row parses, every model has all three files and every file named in a list is on
     /// disk and not empty, every strand file belongs to a listed copy, sits on disk and covers the LODs in order, and
     /// no two rows claim one strand slot. Skips (passes) where the set is not present, as in a fresh checkout.

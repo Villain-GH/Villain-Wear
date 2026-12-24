@@ -364,7 +364,8 @@ mod tests {
             let copy = std::fs::read(dir.join(f)).unwrap();
             eprintln!("{f}: {t:?}, {} bytes changed", b.iter().zip(&copy).filter(|(x, y)| x != y).count());
             assert_eq!(b.len(), copy.len(), "{f}");
-            assert!(t.moved > 0 && t.conflicts == 0, "{f}: {t:?}");
+            // one word at most: a low glove's box, which our fit and LARP both changed (ours fits our glove)
+            assert!(t.moved > 0 && t.conflicts <= 1, "{f}: {t:?}");
         }
         let strands = made.iter().filter(|(f, _, _)| f.ends_with(".zsm")).count();
         assert_eq!(strands, 16, "{names:?}");
@@ -410,12 +411,15 @@ mod tests {
                         }
                         n += 1;
                     }
+                    let size_of = cac_garment::drawable::fmt_size;
+                    let own_skin = hs[0].sections.iter().any(|x| fl::SKIN_SLOTS.contains(&x.slot) && (x.off..x.off + nv * size_of(x.fmt)).any(|i| bs[i] != bc[i]));
                     for sec in hs[0].sections.iter().filter(|x| x.slot != 0) {
-                        let size = cac_garment::drawable::fmt_size(sec.fmt);
+                        let size = size_of(sec.fmt);
+                        let ours = own_skin && fl::SKIN_SLOTS.contains(&sec.slot);
                         for e in 0..nv {
                             let r = sec.off + e * size..sec.off + (e + 1) * size;
                             let (s, l, c, m) = (&bs[r.clone()], &bl[r.clone()], &bc[r.clone()], &bm[r.clone()]);
-                            let want = if l == s || (c != s && c != l) { c } else { l };
+                            let want = if ours || l == s || (c != s && c != l) { c } else { l };
                             assert_eq!(m, want, "{f} geometry {g} slot {} vertex {e}", sec.slot);
                         }
                     }
@@ -446,7 +450,10 @@ mod tests {
                     n += 1;
                 }
                 assert!(worst <= 1.0, "{f}: off by {worst} half-float steps");
-                assert_eq!(&mv[..sv.len()], &lv[..], "{f}: the strand virtual block is LARP's");
+                let (b, e) = (fl::STRAND_BOX, fl::strand_extent(&mp, pos as usize, cnt as usize));
+                assert!(mv[..b.start] == lv[..b.start] && mv[b.end..sv.len()] == lv[b.end..], "{f}: the strand virtual block is LARP's");
+                let sides = fl::strand_box(&mv).unwrap();
+                assert!((0..3).all(|k| sides[0][k] < e[0][k] && e[1][k] < sides[1][k]), "{f}: points {e:?} outside the box {sides:?}");
             }
             eprintln!("{f}: {n} checked, worst {worst:e}");
         }

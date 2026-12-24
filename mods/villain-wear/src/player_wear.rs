@@ -353,6 +353,21 @@ pub(crate) fn busy() -> bool {
     REQUEST.load(Relaxed) || JOB.try_lock().map_or(true, |j| j.is_some())
 }
 
+/// Whose wardrobe a player ped without a character hash uses (true: Jason's): the lead whose model it has, else the lead
+/// who plays as that person. None: neither is known.
+fn lead_of_ped(model: Option<u64>, played: Option<bool>) -> Option<bool> {
+    model.and_then(crate::target_logic::male_of_model).or(played)
+}
+
+/// The lead the running Wear dresses: 0 Lucia, 1 Jason.
+static WEAR_LEAD: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
+
+/// A Wear is asked for, or in flight on lead `index`. The title dresses the other lead meanwhile too, and they keep the
+/// character picked for them (Hakuna 12-24: a look worn by Lucia turned Jason back into himself).
+pub(crate) fn busy_on(index: usize) -> bool {
+    REQUEST.load(Relaxed) || (busy() && WEAR_LEAD.load(Relaxed) == index)
+}
+
 pub fn take_notes() -> Vec<(String, bool)> {
     NOTES.lock().map(|mut n| std::mem::take(&mut *n)).unwrap_or_default()
 }
@@ -863,6 +878,22 @@ fn with_kept<R>(f: impl FnOnce(&mut Vec<kl::Kept>) -> R) -> R {
     f(g.get_or_insert_with(|| crate::read_beside(kl::FILE, 256 * 1024).and_then(Result::ok).map(|t| kl::parse(&t)).unwrap_or_default()))
 }
 
+/// The brows, lashes and brow colour the player chose for the character of `key`, in the menu or at a barber.
+pub(crate) fn chosen_face(key: u64) -> Vec<(u32, u32)> {
+    let mut pieces = with_kept(|l| l.iter().find(|k| k.key == key).map(|k| k.pieces.clone())).unwrap_or_default();
+    pieces.retain(|&(i, _)| {
+        !crate::story_body_logic::lucias_brows_or_lashes(i)
+            && crate::catalog_category(i).is_none_or(|c| matches!(c.as_str(), "Brows" | "Eyebrows" | "Lashes" | "Facial Hair & Brow Color"))
+    });
+    pieces
+}
+
+/// The character of `key` as the title had them when the menu first opened on them; empty when that was not kept.
+pub(crate) fn first_look(key: u64) -> Vec<(u32, u32)> {
+    let text = crate::beside(&wl::original_file(key)).and_then(|p| std::fs::read_to_string(p).ok());
+    text.and_then(|t| wl::parse_original(&t)).unwrap_or_default().into_iter().map(|(item, _)| (item, pl::DEFAULT_PACK)).collect()
+}
+
 fn save_kept(key: u64, look: Option<kl::Kept>, why: &str) {
     let n = look.as_ref().map_or(0, |l| l.pieces.len());
     let text = with_kept(|l| kl::set(l, key, look).then(|| kl::encode(l)));
@@ -927,6 +958,8 @@ fn kept_look_tick() {
     let Some(slots) = pl::read_player(&crate::live::ProcMem, b).meta.and_then(|m| pl::read_worn(&crate::live::ProcMem, m).ok()).map(|w| w.0).filter(|w| !w.is_empty()) else { return };
     let worn: Vec<u32> = slots.iter().map(|s| s.item).collect();
     let male = model == cac_core::JASON_KEY;
+    // never a choice of the player's (`story_body_logic::right_face`)
+    look.pieces.retain(|p| !crate::story_body_logic::lucias_brows_or_lashes(p.0));
     let story = match story_outfit(male) {
         0 => false,
         s => s != look.story,
@@ -1480,7 +1513,11 @@ fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
     let male = if whom == Who::Partner {
         name == "Jason"
     } else if ch == 0 {
-        pl::edited_body() == Some(cac_core::Gender::Male)
+        // the ped's own model first: just after a switch between the leads the menu's body is still the other one's, and
+        // Lucia's Wear went into Jason's wardrobe (Hakuna 12-22)
+        let model = pl::read_player(&crate::live::ProcMem, base()).model_key;
+        let played = crate::model_swap::playing_other().then(crate::model_swap::original_lead).flatten().map(|g| g == cac_core::Gender::Male);
+        lead_of_ped(model, played).unwrap_or(pl::edited_body() == Some(cac_core::Gender::Male))
     } else {
         wl::male_of_character(ch)
     };
@@ -1529,6 +1566,7 @@ fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
     // never worn nude (owner 12-16): underwear for an uncovered chest or hips, as on the preview copy. Only on the live
     // look: the wardrobe plan and the worn base keep the look as chosen.
     let shown = if source == "undress" { look.clone() } else { crate::coll_dress::covered(&look) };
+    WEAR_LEAD.store(usize::from(male), Relaxed);
     let mut job = Job { me, model: crate::coll_dress::PLAYER_MODEL.load(Relaxed), who, whom, name, look: shown, inv, male, before: Vec::new(), plan: None, calls: Vec::new(), call_failed: Vec::new(), live_only: Vec::new(), restore: source == "start_outfit", from_live: source == "live_worn", base_vars, eye_wait_since: None, step: Step::Live, pairs: Vec::new(), strict, undo_refused: None, plan_look: look.clone(), before_hair, before_worn, kept: source == "live_worn" && KEPT_DRESS.lock().is_ok_and(|d| d.is_some()), unlock: Vec::new(), spot: None };
     match wardrobe {
         Ok((items, spot)) => match wl::plan_with(&items, &look, &in_wardrobe_catalog, source == "undress") {
@@ -2189,6 +2227,14 @@ fn dedup_pairs(pairs: &mut Vec<(u32, u32)>) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lead_in_another_characters_look_uses_their_own_wardrobe() {
+        assert_eq!(super::lead_of_ped(Some(cac_core::LUCIA_KEY), None), Some(false), "whatever body the menu still has");
+        assert_eq!(super::lead_of_ped(Some(cac_core::JASON_KEY), None), Some(true));
+        assert_eq!(super::lead_of_ped(Some(0x1234), Some(true)), Some(true), "Jason as another person");
+        assert_eq!(super::lead_of_ped(Some(0x1234), None), None);
+    }
 
     #[test]
     fn a_haircut_on_another_character_outlives_a_save_load() {

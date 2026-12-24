@@ -501,6 +501,10 @@ pub fn join_chain(_entry: usize, _prologue: &[u8], _detour: usize, _original: &s
     Err("no detour chain on Windows".to_owned())
 }
 
+pub fn join_chain_refusing(_entry: usize, _prologue: &[u8], _before: Before, _original: &'static std::sync::atomic::AtomicUsize) -> Result<u64, String> {
+    Err("no detour chain on Windows".to_owned())
+}
+
 pub fn leave_chain(_handle: u64) -> bool {
     false
 }
