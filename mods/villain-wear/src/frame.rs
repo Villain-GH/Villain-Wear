@@ -357,6 +357,11 @@ unsafe extern "win64" fn tick(_regs: *mut Regs) {
             if let Err(fault) = guard::guarded(crate::pswap::wears::tick_now) {
                 log(&format!("frame hook: FAULT {:#010x} at {:#x} (touching {:#x}) in pswap::wears::tick_now", fault.code, fault.address, fault.data));
             }
+        } else if crate::title_pause::title_paused().is_some() {
+            // that hook is in the world's own update; this one also runs while the title is paused
+            if let Err(fault) = guard::guarded(crate::pswap::wears::paused_tick) {
+                log(&format!("frame hook: FAULT {:#010x} at {:#x} (touching {:#x}) in pswap::wears::paused_tick", fault.code, fault.address, fault.data));
+            }
         }
         if let Some(rt) = runtime::get() {
             if !rt.is_off() {

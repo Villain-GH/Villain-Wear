@@ -1603,7 +1603,12 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
     let eye_eligible = lp >= 0x1_0000
         && (regs.rcx != lp || wearing || lead_eye_active)
         && mem::u64(lp as usize + 0x20) == record;
-    if let Some(look) = face_look(lead, regs.rdx, eye_eligible) {
+    // the pause page's lead and the partner: the title's outfit does not know the hair, beard and make-up chosen in the
+    // menu. The played one gets them from `player_wear`; a cutscene's peds stay as the title dresses them.
+    let head = (lp >= 0x1_0000 && regs.rcx != lp && !wearing && !own_dress && !gate_addon_at(regs.rdx) && !crate::vise_link::cutscene_playing())
+        .then(|| crate::player_wear::chosen_head(lead.key))
+        .flatten();
+    if let Some(look) = face_look(lead, regs.rdx, eye_eligible, head) {
         let hand = hand_over(title_takes(regs, look as usize), own_dress);
         if EYE_LOOK_SAID.fetch_add(1, Relaxed) < 40 {
             say(format_args!("face: ped {:#x} of {}'s model is dressed in look {:#010x} filed {:#010x} with the right face in it (instead of look {:#010x}): {}", regs.rcx, lead.name, mem::u32(look as usize).unwrap_or(0), mem::u32(look as usize + 4).unwrap_or(0), mem::u32(regs.rdx as usize).unwrap_or(0), match hand {
@@ -1688,6 +1693,10 @@ fn dress_gate(regs: &mut Regs) {
 /// Low nibble of the look's byte 8 is 1: a single add-on piece (Modmee dressgate.inc gt_cb).
 fn gate_addon(look: &[u8]) -> bool {
     look.get(8).is_some_and(|b| b & 0xf == 1)
+}
+
+fn gate_addon_at(look: u64) -> bool {
+    mem::u8(look as usize + 8).is_some_and(|k| k & 0xf == 1)
 }
 
 /// The fit verdict of the dress routine's first checks: the record's kind byte (`+0x39`) passes the mask check for the
@@ -2010,9 +2019,10 @@ pub(crate) fn right_face(pieces: &mut Vec<(u32, u32)>, index: usize) -> bool {
 
 /// The look with the face put right: the head's own brows and lashes for Lucia's, and with `eyes` the player's eye colour
 /// (or the eye item a saved look is missing because a previous save dropped a runtime-only `0xfffb00c0+` eye child).
+/// `head`: what the player chose besides clothes (`player_wear::chosen_head`), put on too.
 /// Made in a state of ours as the base skin is (the game's own states are never changed). Kept per look; None when
 /// nothing is to change.
-fn face_look(lead: &Lead, asked: u64, eyes: bool) -> Option<u64> {
+fn face_look(lead: &Lead, asked: u64, eyes: bool, head: Option<(Pieces, Option<(u32, u32)>)>) -> Option<u64> {
     let looks = if eyes { &EYE_LOOKS } else { &FACE_LOOKS };
     let base = BASE.load(Relaxed);
     if crate::vise_link::save_loading(base) {
@@ -2022,8 +2032,9 @@ fn face_look(lead: &Lead, asked: u64, eyes: bool) -> Option<u64> {
         return None;
     }
     let eye_on = eyes && crate::add_items::EYE_ON.load(Relaxed);
-    // other brows chosen: made anew
-    let chosen = crate::player_wear::chosen_face(face_key(lead.index)).iter().fold(0u32, |h, p| (h ^ p.0 ^ p.1.rotate_left(7)).wrapping_mul(0x0100_0193));
+    // other brows, or another head, chosen: made anew
+    let brows = crate::player_wear::chosen_face(face_key(lead.index));
+    let chosen = brows.iter().chain(head.iter().flat_map(|(kept, hair)| kept.iter().chain(hair))).fold(0u32, |h, p| (h ^ p.0 ^ p.1.rotate_left(7)).wrapping_mul(0x0100_0193));
     let key = (mem::u32(asked as usize)?, mem::u32(asked as usize + 4)? ^ chosen);
     {
         let Ok(made) = looks.try_lock() else {
@@ -2043,6 +2054,14 @@ fn face_look(lead: &Lead, asked: u64, eyes: bool) -> Option<u64> {
     } else {
         whole.clone()
     };
+    if let Some((kept, hair)) = head {
+        let with = crate::player_wear::with_chosen_head(&pieces, &kept, hair);
+        if with != pieces {
+            let new: Pieces = with.iter().copied().filter(|p| !pieces.contains(p)).collect();
+            say(format_args!("{}: look {:08x} gets the hair and face chosen in the menu: {} of {} pieces go, on go: {}", lead.name, key.0, pieces.iter().filter(|p| !with.contains(p)).count(), pieces.len(), shown(&new)));
+            pieces = with;
+        }
+    }
     if right_face(&mut pieces, lead.index) {
         let new: Pieces = pieces.iter().copied().filter(|p| !whole.contains(p)).collect();
         say(format_args!("{}: look {:08x} holds Lucia's brows or lashes on another head, the right ones go on: {}", lead.name, key.0, shown(&new)));
@@ -2315,6 +2334,27 @@ fn face_wait_over(regs: &Regs) {
     }
 }
 
+/// Every frame while the title is paused, from the frame hook: `tick` may stand still then, and the lead on the pause
+/// page waits for their right face.
+pub(crate) fn paused_tick() {
+    let base = BASE.load(Relaxed);
+    if UNLOADING.load(Acquire) || base == 0 || !on_game_thread() || crate::vise_link::save_loading(base) || IN_TICK.swap(true, AcqRel) {
+        return;
+    }
+    BUSY.fetch_add(1, AcqRel);
+    let _busy = BusyGuard;
+    struct InTick;
+    impl Drop for InTick {
+        fn drop(&mut self) {
+            IN_TICK.store(false, Release);
+        }
+    }
+    let _in_tick = InTick;
+    if !UNLOADING.load(Acquire) {
+        face_wait_tick();
+    }
+}
+
 /// Every frame outside cutscenes: the peds of `FACE_WAIT` whose files are in, when they still exist.
 fn face_wait_tick() {
     let ready: Vec<(u64, usize)> = {
@@ -2325,15 +2365,21 @@ fn face_wait_tick() {
         let mut ready = Vec::new();
         w.retain_mut(|(ped, look, left, model)| {
             *left = left.saturating_sub(1);
-            if *left == 0 || !is_eye_made(*look) {
-                return false;
-            }
-            if !is_resident(*look) {
+            let made = is_eye_made(*look);
+            if made && *left != 0 && !is_resident(*look) {
                 return true;
             }
-            if crate::preview_copy::ped_there(crate::preview_copy::base(), *ped as usize, *model) {
+            let why = if !made {
+                "that outfit was given up"
+            } else if *left == 0 {
+                "its files did not come in"
+            } else if !crate::preview_copy::ped_there(crate::preview_copy::base(), *ped as usize, *model) {
+                "the ped is gone"
+            } else {
                 ready.push((*ped, *look));
-            }
+                return false;
+            };
+            say(format_args!("face: ped {ped:#x} does not get their outfit with the right face in it: {why}"));
             false
         });
         ready
@@ -3117,7 +3163,7 @@ unsafe extern "win64" fn build_entered(regs: *mut Regs) {
         && !crate::eye_colour::is_global_scope()
         && crate::add_items::EYE_ON.load(Relaxed);
     // a ped is not built in a look whose files are not in: its own dress asks again (`outfit_entered`)
-    if let Some(look) = face_look(lead, regs.rdx, eyes).filter(|&l| is_resident(l as usize)) {
+    if let Some(look) = face_look(lead, regs.rdx, eyes, None).filter(|&l| is_resident(l as usize)) {
         if EYE_LOOK_SAID.fetch_add(1, Relaxed) < 40 {
             say(format_args!(
                 "face: built {} ped in look {:#010x} filed {:#010x} with the right face in it (instead of look {:#010x})",

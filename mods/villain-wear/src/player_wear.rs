@@ -1039,8 +1039,8 @@ fn title_dyed_hair(male: bool) {
     }
 }
 
-/// Asks for one dress of the kept look over the worn body, head and hair; false when it is on already.
-fn put_kept_on(worn: &[u32], kept: &[(u32, u32)], story: bool, why: &str) -> bool {
+/// `kl::dress` with the title's own tables: what to wear, and the kept pieces of it with their variants.
+fn kept_over(worn: &[u32], kept: &[(u32, u32)], story: bool) -> (Vec<u32>, Vec<(u32, u32)>) {
     let cats: Vec<String> = kept
         .iter()
         .filter_map(|&(i, _)| match crate::catalog_category(i) {
@@ -1051,7 +1051,29 @@ fn put_kept_on(worn: &[u32], kept: &[(u32, u32)], story: bool, why: &str) -> boo
         .collect();
     // a brow or lash kit brings its own: with the lead's own one beside it the title refuses one of them
     let tracked = |i: u32| is_kept_piece(plain_item(i)) || crate::probe_logic::own_face_replaced(i, &cats);
-    let (look, vars) = kl::dress(worn, kept, story, &tracked, &|i| is_clothing_item(plain_item(i)));
+    kl::dress(worn, kept, story, &tracked, &|i| is_clothing_item(plain_item(i)))
+}
+
+/// What the player chose for the lead of `model` besides clothes, for the peds of that lead they do not play: the kept
+/// look, and the hairstyle. None: nothing was chosen, or the lists are busy.
+pub(crate) fn chosen_head(model: u64) -> Option<(Vec<(u32, u32)>, Option<(u32, u32)>)> {
+    let key = hair_key(model);
+    let mut kept = with_kept(|l| l.iter().find(|k| k.key == key).map(|k| k.pieces.clone())).unwrap_or_default();
+    kept.retain(|p| !crate::story_body_logic::lucias_brows_or_lashes(p.0));
+    let hair = picked_hairstyle(model);
+    (!kept.is_empty() || hair.is_some()).then_some((kept, hair))
+}
+
+/// `pieces` (an outfit of the title's) with `chosen_head` on it: its clothes stay.
+pub(crate) fn with_chosen_head(pieces: &[(u32, u32)], kept: &[(u32, u32)], hair: Option<(u32, u32)>) -> Vec<(u32, u32)> {
+    let worn: Vec<u32> = pieces.iter().map(|p| p.0).collect();
+    let (look, vars) = if kept.is_empty() { (worn, Vec::new()) } else { kept_over(&worn, kept, true) };
+    kl::pieces_of(pieces, &look, &vars, hair, &is_hairstyle_item)
+}
+
+/// Asks for one dress of the kept look over the worn body, head and hair; false when it is on already.
+fn put_kept_on(worn: &[u32], kept: &[(u32, u32)], story: bool, why: &str) -> bool {
+    let (look, vars) = kept_over(worn, kept, story);
     let has: Vec<u32> = worn.iter().map(|&i| plain_item(i)).collect();
     if look.iter().all(|&i| has.contains(&plain_item(i))) && has.iter().all(|i| look.iter().any(|&l| plain_item(l) == *i)) {
         return false;

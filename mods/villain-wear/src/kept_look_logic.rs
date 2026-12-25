@@ -239,6 +239,23 @@ pub fn dress(worn: &[u32], kept: &[(u32, u32)], story: bool, tracked: &dyn Fn(u3
     (look, vars)
 }
 
+/// The outfit `pieces` as `dress` left it (`look`, `vars`), in its own order, what is new last; with `hair` in place of
+/// its hairstyle.
+pub fn pieces_of(pieces: &[(u32, u32)], look: &[u32], vars: &[(u32, u32)], hair: Option<(u32, u32)>, hairstyle: &dyn Fn(u32) -> bool) -> Vec<(u32, u32)> {
+    let mut out: Vec<(u32, u32)> = pieces.iter().copied().filter(|p| look.contains(&p.0)).collect();
+    for &(item, var) in vars {
+        match out.iter_mut().find(|p| p.0 == item) {
+            Some(p) => p.1 = var,
+            None => out.push((item, var)),
+        }
+    }
+    if let Some(hair) = hair.filter(|h| !out.contains(h)) {
+        out.retain(|p| !hairstyle(p.0));
+        out.push(hair);
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -267,6 +284,26 @@ mod tests {
         let mut kept = worn.iter().map(|s| (s.item, 1)).collect();
         show(&mut w, &mut kept, worn, false);
         (w, kept)
+    }
+
+    #[test]
+    fn a_lead_not_played_gets_the_chosen_beard_and_hair_and_keeps_the_titles_clothes() {
+        const BODY: u32 = 1;
+        const HAIR: u32 = 30;
+        const HAIR_2: u32 = 31;
+        let title = [(INK, 7), (BODY, 7), (SHIRT, 7), (HAIR, 7)];
+        let worn: Vec<u32> = title.iter().map(|p| p.0).collect();
+        let (tracked, clothing) = (|i: u32| (10..30).contains(&i), |i: u32| i == SHIRT || i == SHIRT_2);
+        let hairstyle = |i: u32| i >= 30;
+        let on = |kept: &[(u32, u32)], hair| {
+            let (look, vars) = dress(&worn, kept, true, &tracked, &clothing);
+            pieces_of(&title, &look, &vars, hair, &hairstyle)
+        };
+        assert_eq!(on(&[(SHIRT_2, 5), (INK_2, 5)], Some((HAIR_2, 5))), [(BODY, 7), (SHIRT, 7), (INK_2, 5), (HAIR_2, 5)]);
+        // the same look again: nothing to change
+        assert_eq!(on(&[(INK, 7)], Some((HAIR, 7))), title);
+        // the kept beard is off: so is the title's
+        assert_eq!(on(&[(SHIRT_2, 5)], None), [(BODY, 7), (SHIRT, 7), (HAIR, 7)]);
     }
 
     #[test]
