@@ -62,7 +62,7 @@ pub fn is_present() -> bool {
     read_addon().is_some()
 }
 
-/// The add-on's content is in play: installed (the switch) and not turned off on the Settings page (owner 12-18).
+/// The add-on's content is in play: installed and turned on on the Settings page (off by default, owner 12-25).
 pub fn is_loaded() -> bool {
     is_present() && crate::menu_settings::snapshot().0.on(crate::menu_settings::NSFW)
 }
@@ -170,6 +170,8 @@ mod tests {
 
     #[test]
     fn addon_registry_round_trip() {
+        use crate::menu_settings as ms;
+        let _s = ms::SHARED_TEST.lock().unwrap_or_else(|e| e.into_inner());
         clear_for_test();
         assert!(!is_loaded());
         assert_eq!(tab_label(), None);
@@ -208,6 +210,8 @@ mod tests {
             category_view: Box::new(|cat| (cat == "Ext Props").then_some(2)),
         });
 
+        assert!(is_present() && !is_loaded(), "NSFW content is off by default");
+        ms::ui_set(ms::NSFW, 1.0);
         assert!(is_loaded());
         assert_eq!(tab_label().as_deref(), Some("Extras"));
         assert!(is_addon_category("Ext Props"));
@@ -223,6 +227,7 @@ mod tests {
         assert_eq!(hidden_strip_ids(), vec![0x9999]);
         assert_eq!(category_view("Ext Props"), Some(2));
         assert!(unlock_extra_anims());
+        ms::install(ms::Values::default());
 
         let mut cat = Catalog::new();
         add_to_catalog(&mut cat);

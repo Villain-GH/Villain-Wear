@@ -206,9 +206,9 @@ pub(crate) fn write_beside_atomic(name: &str, text: &str) -> bool {
 
 const RENDER_FILE: &str = "villain-wear-render.txt";
 
-/// `mesh_patch_logic::fnv64` of every default settings file that shipped with `face_sculpt = off` (0.2.2-beta.4 and
-/// older). The file in the data folder wins over newer defaults, so its owner kept a locked Face page.
-const OLD_RENDER_DEFAULTS: [u64; 7] = [
+/// `mesh_patch_logic::fnv64` of every default settings file up to 0.2.4-beta.4: `face_sculpt = off` (0.2.2-beta.4 and
+/// older) or `jiggle = off`. The file in the data folder wins over newer defaults, so its owner kept hidden sliders.
+const OLD_RENDER_DEFAULTS: [u64; 15] = [
     0x4d02_90fe_5932_9222,
     0x66de_8c21_1db0_e755,
     0x75f5_cc6a_4c26_513c,
@@ -216,6 +216,14 @@ const OLD_RENDER_DEFAULTS: [u64; 7] = [
     0xafca_ce00_a788_28b1,
     0xef21_25ce_7a73_4d6f,
     0xf296_ce69_f3b5_e1d9,
+    0x281e_2dc8_4bc9_d8c3,
+    0x2ba8_e8cd_7d86_b8f6,
+    0x2dd0_aaf6_24fe_af64,
+    0x3760_f337_bff0_57cb,
+    0x6e19_d2cf_411d_f678,
+    0xdb40_2437_887c_ffef,
+    0xdcc4_e28e_0835_4d80,
+    0xef81_23e4_fd93_6c71,
 ];
 
 /// Writes today's settings where there are none, or where the file is an old version's default that nobody changed.

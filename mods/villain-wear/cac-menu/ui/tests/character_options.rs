@@ -85,11 +85,11 @@ fn keep_it_on_and_match_body_are_on_the_character_tab_by_mouse_and_pad() {
     click_at(&mut app, &mut cv, keep.x + 40.0, keep.y + 10.0);
     assert!(!ms::snapshot().0.on(ms::KEEP_IT_ON), "a click on the row flips the switch");
     focus(&mut app, &mut cv, Ctl::Option(ms::MATCH_BODY));
-    assert!(!ms::snapshot().0.on(ms::MATCH_BODY));
+    assert!(ms::snapshot().0.on(ms::MATCH_BODY), "on by default");
     press(&mut app, &mut cv, Key::Accept);
-    assert!(ms::snapshot().0.on(ms::MATCH_BODY), "A flips it");
+    assert!(!ms::snapshot().0.on(ms::MATCH_BODY), "A flips it");
     press(&mut app, &mut cv, Key::Left);
-    assert!(!ms::snapshot().0.on(ms::MATCH_BODY), "Left flips it back");
+    assert!(ms::snapshot().0.on(ms::MATCH_BODY), "Left flips it back");
     ms::install(Values::default());
 }
 

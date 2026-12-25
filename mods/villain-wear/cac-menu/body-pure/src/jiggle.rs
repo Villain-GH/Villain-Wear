@@ -210,9 +210,9 @@ pub fn from_text(text: &str) -> (Values, usize) {
     (v, bad)
 }
 
-/// Parses `jiggle = on|off` (default off).
+/// Parses `jiggle = on|off` (default on).
 pub fn parse_config(text: &str) -> bool {
-    let mut on = false;
+    let mut on = true;
     for line in text.lines() {
         let line = line.split('#').next().unwrap_or("");
         if let Some((k, v)) = line.split_once('=') {
@@ -312,7 +312,7 @@ mod tests {
         assert_eq!((back, bad), (v, 0));
         let (_, bad) = from_text("jiggle nose 1\njiggle breast x\nface eye_s 0.1\n");
         assert_eq!(bad, 3);
-        assert!(parse_config("jiggle = on") && !parse_config("jiggle = off") && !parse_config(""));
+        assert!(parse_config("jiggle = on") && !parse_config("jiggle = off") && parse_config(""));
         assert_eq!(file_name(1), "villain-wear-jiggle-0000000000000001.txt");
         lock().enabled = false;
         assert!(!ui_set(0, 1.0));

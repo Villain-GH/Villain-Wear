@@ -1,5 +1,5 @@
 //! Garment Studio, the pure part shared by the Linux .so and the Windows DLL: the `garment_studio` config key
-//! (default off) and the background job that fits and builds a garment from `villain-wear-garments/` without ever
+//! (default on) and the background job that fits and builds a garment from `villain-wear-garments/` without ever
 //! touching the game thread. Everything heavy is `cac_garment` (host-tested, game-free); this file is the thread,
 //! the state the UI polls, and the plan from a picked file. A finished kit is registered with the title by
 //! `fur_copies` (`kit_models`: the kit's `copies.tsv` rows are in the fur-copies format) the next time the title starts.
@@ -11,9 +11,9 @@ use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 
-/// `garment_studio = on`: Default OFF; implies nothing else.
+/// On unless `garment_studio = off`; implies nothing else.
 pub fn enabled(cfg: &str) -> bool {
-    crate::wears_logic::parse_flag(cfg, "garment_studio")
+    crate::startup::swap_flag(cfg, &["garment_studio"])
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -299,12 +299,12 @@ fn persist_ids(root: &Path, items: &[crate::add_items_logic::GarmentItem]) {
     }
 }
 
-/// `garment_studio = on` (set at start-up by `configure`).
+/// Not `garment_studio = off` (set at start-up by `configure`).
 pub fn enabled_now() -> bool {
     cac_core::garment_studio::lock().enabled
 }
 
-/// Start-up (`startup.rs`): the page is on the rail only with `garment_studio = on`.
+/// Start-up (`startup.rs`): the page is on the rail unless `garment_studio = off`.
 pub fn configure(cfg: &str) {
     cac_core::garment_studio::lock().enabled = enabled(cfg);
 }
@@ -336,9 +336,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn off_by_default_and_on_when_asked() {
-        assert!(!enabled(""));
-        assert!(!enabled("# garment_studio = on"));
+    fn on_by_default_and_off_when_asked() {
+        assert!(enabled(""));
+        assert!(enabled("# garment_studio = off"));
         assert!(!enabled("garment_studio = off"));
         assert!(enabled("garment_studio = on"));
     }
@@ -422,7 +422,7 @@ mod tests {
     fn configure_follows_the_key() {
         configure("garment_studio = on");
         assert!(cac_core::garment_studio::enabled());
-        configure("");
+        configure("garment_studio = off");
         assert!(!cac_core::garment_studio::enabled());
     }
 

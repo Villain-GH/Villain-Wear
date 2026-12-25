@@ -175,7 +175,7 @@ static STARTUP_DONE: AtomicBool = AtomicBool::new(false);
 /// "Swap places" (alpha 1.3): the character a lead plays as is shown as that lead wherever the
 /// game has them, so that no scene shows the same character twice (off unless the file or the
 /// menu says on).
-static PLACES: AtomicBool = AtomicBool::new(false);
+static PLACES: AtomicBool = AtomicBool::new(true);
 /// Whether Lucia has ever played as another character with this settings file. Only then does
 /// the mod give her her own look back when she is herself again (`wears::Lead::worn`, "the way
 /// back"). Before alpha 1.3.1 that ran for everyone, also with nothing chosen yet: a report of
@@ -868,7 +868,7 @@ mod file_tests {
         }
         WARDROBE[0].store(2, Relaxed);
         WARDROBE[1].store(1, Relaxed);
-        PLACES.store(false, Relaxed);
+        PLACES.store(true, Relaxed);
         RESTORE.store(false, Relaxed);
         MIGRATED.store(false, Relaxed);
         (settings, old)
@@ -928,19 +928,19 @@ mod file_tests {
         let _lead0 = LEAD0_TEST.lock().unwrap_or_else(|e| e.into_inner());
         let (settings, _) = fresh();
         reload();
-        assert_eq!((restore(), character(0).key, wardrobe_saved(0), wardrobe_saved(1), swap_places()), (false, 0, Wardrobe::Auto, Wardrobe::On, false));
+        assert_eq!((restore(), character(0).key, wardrobe_saved(0), wardrobe_saved(1), swap_places()), (false, 0, Wardrobe::Auto, Wardrobe::On, true));
         assert!(std::fs::read_to_string(&settings).unwrap().contains("story_wardrobe = on\n"));
         let jason = roster_id(1, 0);
         set_by_id(1, jason).unwrap();
         set_wardrobe(0, Wardrobe::Off);
-        set_swap_places(true);
+        set_swap_places(false);
         set_moves(0, 1);
         // a hand edit elsewhere in the file and the page's own write keep these lines
         let text = std::fs::read_to_string(&settings).unwrap();
         std::fs::write(&settings, cac_core::menu_settings::merge(&text, &cac_core::menu_settings::Values::default().to_text())).unwrap();
         fresh_memory_only();
         reload();
-        assert_eq!((character(1).id, wardrobe_saved(0), swap_places(), moves(0)), (jason, Wardrobe::Off, true, 1));
+        assert_eq!((character(1).id, wardrobe_saved(0), swap_places(), moves(0)), (jason, Wardrobe::Off, false, 1));
     }
 
     #[cfg(unix)]

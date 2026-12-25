@@ -1,6 +1,6 @@
 //! Dress gate, state shared between the menu's wear (player_wear), the take-off paths (undress) and the dressing hook
 //! (pswap/wears.rs `dress_gate`). The rules are `dress_gate_logic`. Port of Modmee 0.41.1 dressgate.inc (KLVS and
-//! Z-ROX, GPL-3.0-or-later). Render config `dress_gate = on|off` (default off: not yet run in the title).
+//! Z-ROX, GPL-3.0-or-later). Render config `dress_gate = on|off` (default on).
 //!
 //! The set is what Villain Wear last put on the played character through the menu, with the pieces the title had
 //! worn before it (the base of each kind). Anything that takes clothes off again (Take Off Everything, Stay
@@ -14,9 +14,9 @@ static GEN: AtomicU32 = AtomicU32::new(0);
 /// (generation, the set's (item, variant) pairs, the title's items before it).
 static PUBLISHED: Mutex<Option<(u32, Vec<(u32, u32)>, Vec<u32>)>> = Mutex::new(None);
 
-/// Start-up: `dress_gate = on` in the render config.
+/// Start-up: on unless `dress_gate = off` in the render config.
 pub fn configure(cfg: &str) {
-    ON.store(crate::wears_logic::parse_flag(cfg, "dress_gate"), Relaxed);
+    ON.store(crate::startup::swap_flag(cfg, &["dress_gate"]), Relaxed);
     if ON.load(Relaxed) {
         crate::log("dress gate: on (the title's own dressing of the played character keeps the worn look)");
     }

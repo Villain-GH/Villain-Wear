@@ -1,5 +1,5 @@
-//! NPC kits as items, game side (pure part and method: item_tables_logic.rs). `npc_items = on` in
-//! villain-wear-render.txt turns it on; off by default until checked in game.
+//! NPC kits as items, game side (pure part and method: item_tables_logic.rs). On unless
+//! `npc_items = off` in villain-wear-render.txt.
 //!
 //! When: on the game's own thread, inside its item definitions lookup (an entry hook on 0xB1ED80), once per
 //! session. Either the definitions count has held for `STEADY_MS`, or the game asks for an NPC kit before that (a

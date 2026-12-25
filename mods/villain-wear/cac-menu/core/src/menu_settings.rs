@@ -47,7 +47,7 @@ pub const SHOW_FUR_TAB: usize = 9;
 pub const STORY_SWAP_PLACES: usize = 10;
 pub const STORY_LUCIA_MOVES: usize = 11;
 pub const STORY_JASON_MOVES: usize = 12;
-/// NSFWear's content on or off (owner 12-18): the add-on being installed is the switch, this the optional off; the
+/// NSFWear's content on or off (owner 12-18): off by default, turned on here; the
 /// page lists it only while the add-on is installed.
 pub const NSFW: usize = 13;
 /// Random look rules (one per group the Random look button touches): Random, Always keep, Never change.
@@ -60,7 +60,7 @@ pub const RANDOM_COVERING: usize = 18;
 /// again; a copied or picked look goes on the lead of its body.
 pub const KEEP_IT_ON: usize = 19;
 pub const MATCH_BODY: usize = 20;
-/// Studio portrait camera (soft background, focus on the section) and neutral studio lamps; both off by default.
+/// Studio portrait camera (soft background, focus on the section) and neutral studio lamps; both on by default.
 pub const STUDIO_PORTRAIT: usize = 21;
 pub const STUDIO_LIGHTS: usize = 22;
 /// Identical styles the game draws the same show as one card (ExtendedShops 1.1.2 duplicate list); on by default.
@@ -103,19 +103,19 @@ pub const DEFS: [Def; COUNT] = [
     Def { key: "mask_vignette_strength", label: "Mask vignette strength", help: "How dark the mask's edge is", kind: PERCENT, default: 60.0 },
     Def { key: "mask_vignette_mesh", label: "Mask eye mesh", help: "The fabric screen in a mascot head's eye openings", kind: PERCENT, default: 50.0 },
     Def { key: "show_fur_tab", label: "Show Fur tab", help: "Show the Fur tab on the left rail (turn off to hide furry and mascot items)", kind: Kind::Toggle, default: 1.0 },
-    Def { key: "story_swap_places", label: "Swap places", help: "The character you play as stands in for your lead in scenes", kind: Kind::Toggle, default: 0.0 },
+    Def { key: "story_swap_places", label: "Swap places", help: "The character you play as stands in for your lead in scenes", kind: Kind::Toggle, default: 1.0 },
     Def { key: "story_lucia_moves", label: "Lucia's fighting moves", help: "With the character's body: whose moves Lucia fights with (after a load)", kind: MOVES, default: 0.0 },
     Def { key: "story_jason_moves", label: "Jason's fighting moves", help: "With the character's body: whose moves Jason fights with (after a load)", kind: MOVES, default: 0.0 },
-    Def { key: "nsfw", label: "NSFW content", help: "NSFWear's tab, body layers and presets (turn off to hide them while NSFWear stays installed)", kind: Kind::Toggle, default: 1.0 },
+    Def { key: "nsfw", label: "NSFW content", help: "NSFWear's tab, body layers and presets (turn off to hide them while NSFWear stays installed)", kind: Kind::Toggle, default: 0.0 },
     Def { key: "random_hair", label: "Random look: hairstyle", help: "Always keep: the worn style stays (a random one if none). Never change: left alone", kind: RULE, default: 0.0 },
     Def { key: "random_tops", label: "Random look: tops", help: "Always keep: the worn top stays (a random one if none). Never change: left alone", kind: RULE, default: 0.0 },
     Def { key: "random_bottoms", label: "Random look: bottoms", help: "Always keep: the worn bottom stays (a random one if none). Never change: left alone", kind: RULE, default: 0.0 },
     Def { key: "random_shoes", label: "Random look: shoes", help: "Always keep: the worn shoes stay (random ones if none). Never change: left alone", kind: RULE, default: 0.0 },
     Def { key: "random_covering", label: "Random look: jackets, hats, masks", help: "Random: hats and masks come off; jackets may layer over a top or dress. Always keep or Never change: they stay on", kind: RULE, default: 0.0 },
     Def { key: "keep_it_on", label: "Keep It On", help: "A look swap stays on through game redresses", kind: Kind::Toggle, default: 1.0 },
-    Def { key: "match_body", label: "Match Body", help: "A woman's look goes on Lucia, a man's on Jason", kind: Kind::Toggle, default: 0.0 },
-    Def { key: "studio_portrait", label: "Portrait blur", help: "The studio camera blurs the background and keeps the section sharp", kind: Kind::Toggle, default: 0.0 },
-    Def { key: "studio_lights", label: "Studio lights", help: "Two plain lamps light the preview so colours read true", kind: Kind::Toggle, default: 0.0 },
+    Def { key: "match_body", label: "Match Body", help: "A woman's look goes on Lucia, a man's on Jason", kind: Kind::Toggle, default: 1.0 },
+    Def { key: "studio_portrait", label: "Portrait blur", help: "The studio camera blurs the background and keeps the section sharp", kind: Kind::Toggle, default: 1.0 },
+    Def { key: "studio_lights", label: "Studio lights", help: "Two plain lamps light the preview so colours read true", kind: Kind::Toggle, default: 1.0 },
     Def { key: "merge_styles", label: "Merge identical styles", help: "Styles the title draws the same show as one card", kind: Kind::Toggle, default: 1.0 },
     Def { key: "experimental_sliders", label: "Experimental sliders", help: "Body sliders reach further; sizes below 0.80x show only in the menu preview, fully dressed", kind: Kind::Toggle, default: 0.0 },
     Def { key: "furry_hostility_anger", label: "Fur hostility", help: "How people and police react when they see you in fur", kind: FUR_LEVELS, default: 25.0 },
@@ -439,6 +439,10 @@ pub fn ui_step(i: usize, d: i32) -> u64 {
     s.version
 }
 
+/// Held by every test that changes the shared settings (tests run in parallel).
+#[cfg(test)]
+pub(crate) static SHARED_TEST: Mutex<()> = Mutex::new(());
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -473,6 +477,10 @@ mod tests {
         let v = Values::default();
         assert!(!v.on(NPC) && !v.on(POLICE) && !v.on(WILDLIFE));
         assert_eq!((v.get(NPC_RADIUS), v.get(POLICE_RADIUS), v.get(WILDLIFE_RADIUS)), (20.0, 30.0, 15.0));
+        // on by default: everything but fur hostility, the mask vignette, NSFW content and the experimental sliders (owner 12-25)
+        for (i, d) in DEFS.iter().enumerate().filter(|(_, d)| d.kind == Kind::Toggle) {
+            assert_eq!(v.on(i), ![NPC, POLICE, WILDLIFE, MASK_VIGNETTE, NSFW, EXPERIMENTAL_SLIDERS].contains(&i), "{}", d.key);
+        }
         assert_eq!(DEFS[NPC].key, "furry_hostility_npc");
         assert_eq!(DEFS[POLICE_RADIUS].key, "furry_hostility_police_radius_m");
         assert_eq!(DEFS[WILDLIFE].key, "furry_aggro");
@@ -581,7 +589,7 @@ mod tests {
 
     #[test]
     fn shared_state_versions_only_on_change() {
-        // one test touches the global (tests run in parallel)
+        let _s = SHARED_TEST.lock().unwrap_or_else(|e| e.into_inner());
         install(Values::default());
         let (_, v0) = snapshot();
         let v1 = ui_step(NPC, 1);

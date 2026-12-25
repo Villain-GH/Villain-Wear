@@ -496,6 +496,26 @@ pub fn hook_entry_after_chainable(entry: usize, prologue: &[u8], after: After, w
     ))
 }
 
+/// Like [`hook_entry_after`], at the routine's epilogue (`tail_hook_logic`): its first bytes stay the title's.
+pub fn hook_tail(base: usize, tail: &crate::tail_hook_logic::Tail, after: After, what: &'static str) -> Result<Patch, String> {
+    use crate::tail_hook_logic as l;
+    let at = base + tail.rva;
+    let (mut keep, mut found) = ([0u8; l::KEEP.len()], vec![0u8; tail.bytes.len()]);
+    if !crate::mem::bytes(base + tail.keep_rva, &mut keep) || keep != l::KEEP || !crate::mem::bytes(at, &mut found) || found != tail.bytes {
+        return Err(format!("{what}: the end of the routine at {at:#x} is {found:02x?}, not the title's"));
+    }
+    let page = place(at, &l::page(tail, after as usize, at + l::PATCH))?;
+    let rf = (page + l::TABLE) as *const windows_sys::Win32::System::Diagnostics::Debug::IMAGE_RUNTIME_FUNCTION_ENTRY;
+    // SAFETY: a function table entry inside our own executable page, RVAs relative to the page.
+    if !unsafe { windows_sys::Win32::System::Diagnostics::Debug::RtlAddFunctionTable(rf, 1, page as u64) } {
+        crate::probe_live::emit_ext("hook_unwind_not_registered", &[("what", what.to_string())]);
+    }
+    let mut new = vec![0xE9];
+    new.extend(rel32(at + 5, page)?);
+    new.resize(l::PATCH, 0x90);
+    Ok(Patch { at, expected: found[..l::PATCH].to_vec(), new, what })
+}
+
 /// No loader on Windows offers a shared detour chain: the caller hooks the entry itself.
 pub fn join_chain(_entry: usize, _prologue: &[u8], _detour: usize, _original: &std::sync::atomic::AtomicUsize) -> Result<u64, String> {
     Err("no detour chain on Windows".to_owned())

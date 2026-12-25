@@ -455,6 +455,21 @@ pub fn hook_entry_after_chainable(
     ))
 }
 
+/// Like [`hook_entry_after`], at the routine's epilogue (`tail_hook_logic`): its first bytes stay the title's.
+pub fn hook_tail(base: usize, tail: &crate::tail_hook_logic::Tail, after: After, what: &'static str) -> Result<Patch, String> {
+    use crate::tail_hook_logic as l;
+    let at = base + tail.rva;
+    let (mut keep, mut found) = ([0u8; l::KEEP.len()], vec![0u8; tail.bytes.len()]);
+    if !crate::mem::bytes(base + tail.keep_rva, &mut keep) || keep != l::KEEP || !crate::mem::bytes(at, &mut found) || found != tail.bytes {
+        return Err(format!("{what}: the end of the routine at {at:#x} is {found:02x?}, not the title's"));
+    }
+    let page = alloc_sealed(at, &l::page(tail, after as usize, at + l::PATCH))?;
+    let mut new = vec![0xE9];
+    new.extend(rel32(at + 5, page)?);
+    new.resize(l::PATCH, 0x90);
+    Ok(Patch { at, expected: found[..l::PATCH].to_vec(), new, what })
+}
+
 /// Joins PengVIn's detour chain at `entry` (host ABI 1.6), which other mods can share. `detour` calls `original`,
 /// which is set before the detour goes live. Refused by older hosts and where another mod patched the entry itself.
 pub fn join_chain(entry: usize, prologue: &[u8], detour: usize, original: &AtomicUsize) -> Result<u64, String> {

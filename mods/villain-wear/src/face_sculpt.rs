@@ -6,7 +6,8 @@
 //! on top of the game's own values. Credit "KLVS and Z-ROX".
 //!
 //! How: the game poses a skeleton in one routine (S_SKEL_POSE). A link in the host's detour chain (`pose_detour`), or
-//! a post-call stub where the host has no chain (`hook::hook_entry_after_chainable`), runs it, then `pose_cb(skeleton)`. When that skeleton is the bound one (the preview copy's), each bound bone's local move
+//! our own hook where the host has no chain (at the routine's end, `tail_hook_logic`, or a post-call stub at its entry,
+//! `hook::hook_entry_after_chainable`), runs it, then `pose_cb(skeleton)`. When that skeleton is the bound one (the preview copy's), each bound bone's local move
 //! and scale go on top of what the game just wrote, and the game's skeleton update (S_SKEL_UPDATE) runs again.
 //! The binding (which pose slots, which offsets) is made on the game's script thread (`tick`, from `vise_link`) and
 //! published as a whole through one atomic pointer; old bindings are kept until no pose thread is inside the callback.
@@ -31,9 +32,11 @@ use cac_body_pure::face as fp;
 use cac_body_pure::fit as cf;
 use cac_body_pure::jiggle as jg;
 
+use crate::tail_hook_logic::{self as tl, Tail};
+
 /// Config `face_sculpt = on` (default off); set from `probe_live::configure`.
 pub static ENABLED: AtomicBool = AtomicBool::new(false);
-/// Config `jiggle = on` (default off): breast and butt bounce on the same pose hook (Modmee jiggle.inc, KLVS and
+/// Config `jiggle = on|off` (default on): breast and butt bounce on the same pose hook (Modmee jiggle.inc, KLVS and
 /// Z-ROX, GPL-3.0-or-later); pure part `cac_body_pure::jiggle`.
 pub static JIGGLE_ON: AtomicBool = AtomicBool::new(false);
 
@@ -42,6 +45,14 @@ struct Site {
     bytes: &'static [u8],
 }
 const S_SKEL_POSE: Site = Site { rva: 0x04DA_5740, bytes: &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0x28, 0x01, 0x00, 0x00] };
+/// The end of `S_SKEL_POSE`'s routine (sub rsp 0x128 after eight pushes, rbx the skeleton).
+const T_SKEL_POSE: Tail = Tail {
+    keep_rva: 0x04DA_57B6,
+    rva: 0x04DA_5A37,
+    bytes: &[0x48, 0x81, 0xc4, 0x28, 0x01, 0x00, 0x00, 0x5b, 0x5d, 0x5f, 0x5e, 0x41, 0x5c, 0x41, 0x5d, 0x41, 0x5e, 0x41, 0x5f, 0xc5, 0xf8, 0x77, 0xc3],
+    // UWOP_ALLOC_LARGE 0x128 / 8, then UWOP_PUSH_NONVOL rbx, rbp, rdi, rsi, r12, r13, r14, r15
+    unwind: &[0x0100, 0x0025, 0x3000, 0x5000, 0x7000, 0x6000, 0xC000, 0xD000, 0xE000, 0xF000],
+};
 const S_SKEL_UPDATE: Site = Site { rva: 0x04DA_4DB0, bytes: &[0x56, 0x57, 0x48, 0x83, 0xec, 0x28, 0x8b, 0x81, 0xd4, 0x01, 0x00, 0x00, 0x85, 0xc0, 0x7e, 0x4a] };
 const S_SKEL_WORLD_POS: Site = Site { rva: 0x04FB_4F10, bytes: &[0x56, 0x57, 0x48, 0x83, 0xec, 0x68, 0xc5, 0xf8, 0x29, 0x74, 0x24, 0x50, 0x41, 0x83, 0xf8, 0xff] };
 const S_SKEL_WORLD_ROT: Site = Site { rva: 0x0512_9280, bytes: &[0x56, 0x57, 0x48, 0x81, 0xec, 0x98, 0x00, 0x00, 0x00, 0xc5, 0x78, 0x29, 0x8c, 0x24, 0x80, 0x00] };
@@ -203,16 +214,21 @@ enum EntryHook {
 
 impl EntryHook {
     /// Has `detour` run in the routine's place, as a link of the host's detour chain; without a chain, `after` runs behind
-    /// the routine through our own jump. Also says which.
-    fn place(entry: usize, site: &Site, detour: Routine, original: &AtomicUsize, after: crate::hook::After, what: &'static str) -> Result<(Self, String), String> {
+    /// the routine through our own jump. Also says which. With `tail`, that jump goes to the routine's end wherever the
+    /// title's routine is known to run: other mods then find its first bytes as they expect them.
+    fn place(entry: usize, site: &Site, tail: Option<&Tail>, detour: Routine, original: &AtomicUsize, after: crate::hook::After, what: &'static str) -> Result<(Self, String), String> {
         let alone = match crate::hook::join_chain(entry, site.bytes, detour as *const () as usize, original) {
             Ok(link) => return Ok((Self::Link(link), " (in the host's detour chain)".to_owned())),
             Err(why) => why,
         };
+        if let Some(tail) = tail.filter(|_| ends_in_the_title(entry, site)) {
+            match crate::hook::hook_tail(entry - site.rva, tail, after, what).and_then(|p| write_one(&p).map(|()| p)) {
+                Ok(patch) => return Ok((Self::Patch(patch), format!(" (at the routine's end; {alone})"))),
+                Err(why) => crate::log(&format!("{what}: not at the routine's end: {why}")),
+            }
+        }
         let (patch, chained) = crate::hook::hook_entry_after_chainable(entry, site.bytes, after, what)?;
-        let patches = [patch];
-        crate::hook::write_live(&patches).map_err(|f| format!("{} (modified={})", f.reason, f.modified))?;
-        let [patch] = patches;
+        write_one(&patch)?;
         let onto = if chained { "chained onto existing detour; " } else { "" };
         Ok((Self::Patch(patch), format!(" ({onto}{alone})")))
     }
@@ -223,6 +239,25 @@ impl EntryHook {
             Self::Patch(patch) => crate::hook::write_live(&[crate::hook::undo(patch)]).is_ok(),
         }
     }
+}
+
+fn write_one(patch: &crate::hook::Patch) -> Result<(), String> {
+    crate::hook::write_live(std::slice::from_ref(patch)).map(|_| ()).map_err(|f| format!("{} (modified={})", f.reason, f.modified))
+}
+
+/// Whether calls of `entry` surely reach the end of the title's own routine: on Windows its first bytes are the
+/// title's, or they are a jump to a stub of Modmee's kind (Kerosene). A host may run a routine of its own in place of
+/// an untouched one on Linux, and another jump may replace the routine: both keep the hook at the entry.
+fn ends_in_the_title(entry: usize, site: &Site) -> bool {
+    let mut live = vec![0u8; site.bytes.len()];
+    if !crate::mem::bytes(entry, &mut live) {
+        return false;
+    }
+    if live == site.bytes {
+        return cfg!(windows);
+    }
+    let mut stub = [0u8; 11];
+    tl::jump_target(entry, &live).is_some_and(|to| crate::mem::bytes(to, &mut stub) && tl::runs_the_routine(&stub))
 }
 
 struct BusyGuard;
@@ -777,9 +812,9 @@ fn install_hl_hooks(base: usize) {
         return;
     }
     let (pose_at, copy_at) = (base + S_POSE_JOB.rva, base + S_COPY_JOB.rva);
-    let placed = EntryHook::place(pose_at, &S_POSE_JOB, pose_job_detour, &POSE_JOB_ORIGINAL, pose_job_after, "face_hl_pose_job")
+    let placed = EntryHook::place(pose_at, &S_POSE_JOB, None, pose_job_detour, &POSE_JOB_ORIGINAL, pose_job_after, "face_hl_pose_job")
         .map_err(|why| format!("pose_job: {why}"))
-        .and_then(|(pose, pose_how)| match EntryHook::place(copy_at, &S_COPY_JOB, copy_job_detour, &COPY_JOB_ORIGINAL, copy_job_after, "face_hl_copy_job") {
+        .and_then(|(pose, pose_how)| match EntryHook::place(copy_at, &S_COPY_JOB, None, copy_job_detour, &COPY_JOB_ORIGINAL, copy_job_after, "face_hl_copy_job") {
             Ok((copy, copy_how)) => Ok((vec![pose, copy], format!("in place at pose={pose_at:#x}{pose_how} copy={copy_at:#x}{copy_how}"))),
             Err(why) => {
                 pose.remove();
@@ -1952,7 +1987,7 @@ fn install_hook(base: usize) -> Result<(), String> {
         return Ok(());
     }
     let entry = base + S_SKEL_POSE.rva;
-    let (hook, how) = EntryHook::place(entry, &S_SKEL_POSE, pose_detour, &POSE_ORIGINAL, pose_cb, "face_pose_hook")?;
+    let (hook, how) = EntryHook::place(entry, &S_SKEL_POSE, Some(&T_SKEL_POSE), pose_detour, &POSE_ORIGINAL, pose_cb, "face_pose_hook")?;
     if UNLOADING.load(Acquire) {
         hook.remove();
         return Err("unloading".to_string());

@@ -284,7 +284,7 @@ pub fn configure(base: usize, cfg_text: &str, frame_hook_on: bool) {
     crate::body_presets::ENABLED.store(cac_body_pure::presets::parse_config(cfg_text), std::sync::atomic::Ordering::Relaxed);
     // `minimap_zoom = off|on|<meters>` (default 250): keeps the minimap zoomed out via HUD::SET_RADAR_ZOOM_TO_DISTANCE
     crate::minimap_zoom::configure(cfg_text);
-    // `jiggle = on|off` (default off): breast / butt bounce on the same pose hook (Modmee jiggle.inc, KLVS and Z-ROX)
+    // `jiggle = on|off` (default on): breast / butt bounce on the same pose hook (Modmee jiggle.inc, KLVS and Z-ROX)
     crate::face_sculpt::JIGGLE_ON.store(cac_body_pure::jiggle::parse_config(cfg_text), std::sync::atomic::Ordering::Relaxed);
     // `anims_file`, `anim_unfreeze`: configured in `finish_startup_after_addons` once add-ons settle
     // so `unlock_extra_anims` reflects any external extension mod.

@@ -71,6 +71,7 @@ fn register_sample_addon() {
 
 fn rig(body: Gender, start: &[u32]) -> Option<(App, Canvas)> {
     register_sample_addon();
+    cac_core::menu_settings::ui_set(cac_core::menu_settings::NSFW, 1.0); // off by default
     let tx = Text::load_system().ok()?;
     let mut c = Catalog::from_tsv(CATALOG).unwrap();
     cac_core::addon::add_to_catalog(&mut c);

@@ -39,6 +39,7 @@ fn fur_items_are_listed_on_the_fur_tab_only() {
         preview_strip_cat: Box::new(|_, _| false),
         category_view: Box::new(|_| None),
     });
+    cac_core::menu_settings::ui_set(cac_core::menu_settings::NSFW, 1.0); // off by default
     let c = Catalog::from_tsv(CATALOG).unwrap();
     let mut backend = MockBackend::new(Arc::new(c), &[], Gender::Female);
     backend.game_mut().slow = false;

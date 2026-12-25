@@ -1001,7 +1001,7 @@ static FUR_NEXT_ID: AtomicU32 = AtomicU32::new(al::FUR_FIRST);
 /// item of the title's that names a male fur model with a female copy (or inherits one) gets its female item
 /// (`add_items_logic` "female fur items"), a slice per tick; `hurry` (the studio is open) finishes it now.
 /// Garment Studio items (`add_items_logic` "Garment Studio items"), tried again on every tick until each is made or has
-/// refused `GARMENT_TRIES` times; a kit whose donor's pack is not in waits for a pack to come in, it costs no try. Only with `garment_studio = on`.
+/// refused `GARMENT_TRIES` times; a kit whose donor's pack is not in waits for a pack to come in, it costs no try. Not with `garment_studio = off`.
 struct GarmentBuild {
     made: Vec<al::LiveGarment>,
     /// Real refusals per kit folder name (a donor whose pack is not in is not one); `GARMENT_TRIES` = refused for good.

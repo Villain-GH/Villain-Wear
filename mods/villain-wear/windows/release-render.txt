@@ -13,7 +13,7 @@ section_cam = on
 noon = off
 body_shape = on
 face_sculpt = on
-jiggle = off
+jiggle = on
 furry_aggro = off
 add_items = on
 # no look is forced on Lucia at start (code default is lucia:vicki#0); looks picked in the menu still apply
@@ -24,6 +24,11 @@ card_capture_session = off
 world_freeze = capture
 world_freeze_time_scale = 1.0
 character_hooks = off
+# the title's own dressing of the played character (shop, wardrobe, bed, cutscene) keeps the worn look
+dress_gate = on
+# clothes of people in the street as items; the page that fits your own garments
+npc_items = on
+garment_studio = on
 fur_capture = off
 native_trace = off
 shop_cam_log = off

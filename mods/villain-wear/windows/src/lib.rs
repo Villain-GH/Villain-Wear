@@ -179,6 +179,8 @@ mod undress_logic;
 mod dress_gate;
 #[path = "../../src/dress_gate_logic.rs"]
 mod dress_gate_logic;
+#[path = "../../src/tail_hook_logic.rs"]
+mod tail_hook_logic;
 #[path = "../../src/unwearable.rs"]
 mod unwearable;
 #[path = "../../src/view_code.rs"]

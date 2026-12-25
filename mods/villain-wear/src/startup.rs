@@ -33,8 +33,8 @@ pub(crate) fn configure_features(game: usize, cfg: &str, frame_hook_on: bool, sw
     crate::mask_texture::configure(cfg);
     crate::eye_colour::configure(cfg);
     crate::body_split::init();
-    // NPC style kits as items (ExtendedShops' NPC list; item_tables.rs); npc_items = on|off, default off
-    if wears_logic::parse_flag(cfg, "npc_items") {
+    // NPC style kits as items (ExtendedShops' NPC list; item_tables.rs); npc_items = on|off, default on
+    if swap_flag(cfg, &["npc_items"]) {
         crate::item_tables::install(game);
     }
     crate::garment_studio_logic::configure(cfg);
@@ -64,7 +64,7 @@ pub(crate) fn configure_features(game: usize, cfg: &str, frame_hook_on: bool, sw
     crate::fur_hostility::configure(cfg);
     // while the menu is open, ambient people nearby are calmed and frozen, given back on close (owner run 38)
     crate::menu_calm::configure(cfg);
-    // the title's own dressing of the played character keeps the worn look (dress_gate.rs); dress_gate = on|off, default off
+    // the title's own dressing of the played character keeps the worn look (dress_gate.rs); dress_gate = on|off, default on
     crate::dress_gate::configure(cfg);
     // Protagonist Swap built in (pswap, owner 12-12): on unless an external one is loaded or the config says off
     let mut external = swap_dll_loaded;

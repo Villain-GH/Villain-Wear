@@ -131,8 +131,11 @@ mod tests {
         assert_eq!(f.mode, wf::Mode::Capture, "freeze only while capturing");
         assert!(!f.hold_exposure);
         assert_eq!(f.time_scale, 1.0);
-        for k in ["character_hooks", "garment_studio", "frame_work", "studio_ui", "studio_adapter", "probe", "gate_feed", "fur_capture", "native_trace", "shop_cam_log", "recolor_test", "tint_test", "recolor_fur", "card_capture_only", "card_capture_target", "card_capture_retake"] {
+        for k in ["character_hooks", "frame_work", "studio_ui", "studio_adapter", "probe", "gate_feed", "fur_capture", "native_trace", "shop_cam_log", "recolor_test", "tint_test", "recolor_fur", "card_capture_only", "card_capture_target", "card_capture_retake"] {
             assert!(!crate::wears_logic::parse_flag(RELEASE, k), "{k} must not be on in the release");
+        }
+        for k in ["jiggle", "dress_gate", "npc_items", "garment_studio"] {
+            assert!(crate::wears_logic::parse_flag(RELEASE, k), "{k} is on in the release");
         }
         assert_eq!(crate::wears_logic::parse_value(RELEASE, "tint_test"), None);
         assert_eq!(crate::appearance_logic::parse_config(RELEASE).0, crate::appearance_logic::Config::default(), "no forced look");
