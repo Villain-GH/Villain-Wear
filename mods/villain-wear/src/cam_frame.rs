@@ -16,6 +16,7 @@ pub const CROP_H: f32 = 0.84;
 const GET_PED_BONE_INDEX: u64 = 0x41A551CEC0BD72F7;
 const GET_WORLD_POSITION_OF_ENTITY_BONE: u64 = 0xCB97E35A7D305AF1;
 const GET_ENTITY_COORDS: u64 = 0x6C660BB25792A0F9;
+const GET_ENTITY_SPEED: u64 = 0x5ACC207E04945AEF;
 const GET_ENTITY_HEADING: u64 = 0x91D0AAF83DCF226A;
 /// VISE natives-verified-1.0.2.1.md:356 (v3,u64,u64 -> b; aligned out pointers), as testkit/photo_spot.rs.
 const GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD: u64 = 0x9CE6_1954_D5D6_3565;
@@ -80,6 +81,11 @@ pub(crate) fn feet_over_ground(h: H) -> Option<f32> {
     let r = invoke(GET_GROUND_Z_AND_NORMAL_FOR_3D_COORD, &[a, b, std::ptr::addr_of_mut!(o.0) as u64, std::ptr::addr_of_mut!(o.1) as u64])?;
     let over = f[2] - o.0[0];
     (r[0] & 1 == 1 && over.is_finite()).then_some(over)
+}
+
+/// Not moving (script thread; false when not readable).
+pub(crate) fn stands_still(h: H) -> bool {
+    invoke(GET_ENTITY_SPEED, &[h.0, h.1]).is_some_and(|r| f32::from_bits(r[0] as u32).abs() < 0.1)
 }
 
 /// In or on a vehicle (script thread). None: not readable.

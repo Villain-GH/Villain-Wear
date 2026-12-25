@@ -296,7 +296,6 @@ pub fn start(catalog: Arc<Catalog>) {
             hooks::on_close();
             crate::eye_colour::menu_closed();
             crate::addon_host::panels_menu_closed();
-            crate::fitness::menu_closed();
             pswap_trial_closed();
             hover_pick_clear();
             focus.kill();
@@ -1004,9 +1003,9 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
             if was_open {
                 cac_core::hotkey_cfg::with_live(|l| l.cancel());
                 hooks::on_close();
+                // the studio closed itself (watchdog, window, renderer gone)
                 crate::eye_colour::menu_closed();
                 crate::addon_host::panels_menu_closed();
-                crate::fitness::menu_closed(); // the studio closed itself (watchdog, window, renderer gone)
                 pswap_trial_closed();
                 hover_pick_clear();
                 crate::probe_logic::EDITED_BODY.store(0, Relaxed);
@@ -1619,7 +1618,6 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
         hooks::on_close();
         crate::eye_colour::menu_closed();
         crate::addon_host::panels_menu_closed();
-        crate::fitness::menu_closed();
         pswap_trial_closed();
         hover_pick_clear();
     }

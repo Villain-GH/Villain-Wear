@@ -115,6 +115,17 @@ struct SetBody {
     hip_base: [f32; 3],
     hip_last: [f32; 3],
     hip_seen: bool,
+    /// Each leg's thigh, calf and foot `(bone_idx, slot)`: a taller body's feet stay where the title put them.
+    legs: Option<[[(i32, usize); 3]; 2]>,
+    raise: Raise,
+}
+
+/// What the last pass gave a taller body: the raise, the legs' own rotations it wrote, and when.
+#[derive(Clone, Copy, Default)]
+struct Raise {
+    lift: Option<f32>,
+    legs: [[fp::Q; 3]; 2],
+    at: Option<std::time::Instant>,
 }
 
 struct Set {
@@ -137,6 +148,7 @@ struct KeepState {
     hip_base: [f32; 3],
     hip_last: [f32; 3],
     hip_seen: bool,
+    raise: Raise,
 }
 
 fn snapshot_keep(set: &Set) -> Option<KeepState> {
@@ -150,6 +162,7 @@ fn snapshot_keep(set: &Set) -> Option<KeepState> {
         hip_base: b.hip_base,
         hip_last: b.hip_last,
         hip_seen: b.hip_seen,
+        raise: b.raise,
     })
 }
 
@@ -160,6 +173,10 @@ static EXTRA_STALE: [AtomicBool; EXTRA_MAX] = [const { AtomicBool::new(false) };
 static BUSY: AtomicU32 = AtomicU32::new(0);
 static UNLOADING: AtomicBool = AtomicBool::new(false);
 static HITS: AtomicU64 = AtomicU64::new(0);
+/// The share the character is taller by than their own size (f32 bits, 0: not taller), and the raise the last pose pass
+/// gave for it, which the animation frames get too.
+static HIP_RAISE: AtomicU32 = AtomicU32::new(0);
+static HL_NOW: AtomicU32 = AtomicU32::new(0);
 /// The hips' lift the pose hook writes now (f32 bits, metres in the skeleton's space): the model lift for the size shown
 /// (`cf::standing_hip_lift_m`), a small body's measured trim on top (`cf::FeetTrim`), 0 on a seat. Script thread.
 static HIP_LIFT: AtomicU32 = AtomicU32::new(0);
@@ -254,6 +271,7 @@ fn publish(set: Option<Box<Set>>) {
         .map_or(0, |s| s.skel);
     let prev_hl_skel = HL_SKEL.swap(new_hl_skel, AcqRel);
     if new_hl_skel != prev_hl_skel {
+        HL_NOW.store(0, Relaxed);
         HL_OWNER.store(0, Release);
         if let Some(mut hl) = HL.try_lock_spins(4096) {
             hl.clear_all();
@@ -583,6 +601,10 @@ unsafe fn hl_frame_z(frame: usize, map: usize, lim: usize) -> Option<*mut f32> {
 
 #[inline]
 fn active_hl_lift() -> f32 {
+    if HIP_RAISE.load(Relaxed) != 0 {
+        let v = f32::from_bits(HL_NOW.load(Relaxed));
+        return if hl_lift_in_range(v) { v } else { 0.0 };
+    }
     if HL_SEATED.load(Relaxed) {
         return 0.0;
     }
@@ -867,7 +889,10 @@ static STALE: AtomicBool = AtomicBool::new(false);
 fn mark_stale(extra_slot: Option<usize>) {
     match extra_slot {
         Some(i) if i < EXTRA_MAX => EXTRA_STALE[i].store(true, Relaxed),
-        _ => STALE.store(true, Relaxed),
+        _ => {
+            HL_NOW.store(0, Relaxed);
+            STALE.store(true, Relaxed);
+        }
     }
 }
 
@@ -959,11 +984,26 @@ fn apply(skel: usize, extra_slot: Option<usize>, body: &mut SetBody) {
                 }
             }
         }
-        // Standing hip-lift for tall body scales (Modmee v0.37.1 / Kerosene v0.13.0); lowered for small ones, to where
+        let taller = f32::from_bits(HIP_RAISE.load(Relaxed));
+        if taller != 0.0 {
+            if let (Some((rbone, rslot)), Some(legs)) = (body.hip_root, body.legs) {
+                let all = std::iter::once((rbone, rslot)).chain(legs.into_iter().flatten());
+                if !all.into_iter().all(|(b, s)| s < n as usize && still(b, s)) {
+                    mark_stale(extra_slot);
+                } else if HL_STATE.load(Acquire) == 1 {
+                    if post_wrote {
+                        f(skel);
+                        post_wrote = false;
+                    }
+                    raise_taller(skel, buf, n as usize, rslot, &legs, taller, body, f);
+                }
+            }
+        }
+        // A small body's hips are lowered, to where
         // their feet were measured on the ground (`HIP_LIFT`); 0 on a seat puts the hips back where the pose has them.
         // Subtract any lift already baked into the animation frame by `pose_job_after`/`copy_job_after` so Z never double-lifts.
         let lift = f32::from_bits(HIP_LIFT.load(Relaxed));
-        if lift.is_finite() && (lift != 0.0 || body.hip_seen) {
+        if taller == 0.0 && lift.is_finite() && (lift != 0.0 || body.hip_seen) {
             if let Some((rbone, rslot)) = body.hip_root {
                 if rslot < n as usize && still(rbone, rslot) {
                     let at = fp::local_slot(buf, rslot) as *mut [f32; 12];
@@ -1000,6 +1040,73 @@ fn apply(skel: usize, extra_slot: Option<usize>, body: &mut SetBody) {
     }
     if extra_slot.is_none() {
         HITS.fetch_add(1, Relaxed);
+    }
+}
+
+/// Raises a body taller than the character's own and puts its feet back where the title had them (Modmee 0.41.1
+/// jiggle.inc `hl_pose_frame`).
+///
+/// # Safety
+/// `buf` is `skel`'s pose buffer of `2n + 1` slots, `root` and `legs` are slots below `n`, `update` is the title's
+/// routine; the caller holds the fault guard.
+#[allow(clippy::too_many_arguments)]
+unsafe fn raise_taller(skel: usize, buf: usize, n: usize, root: usize, legs: &[[(i32, usize); 3]; 2], off: f32, body: &mut SetBody, update: extern "win64" fn(usize)) {
+    unsafe {
+        let own = |slot: usize| fp::local_slot(buf, slot) as *mut [f32; 12];
+        let whole = || {
+            legs.map(|leg| {
+                leg.map(|(_, slot)| {
+                    let m = std::ptr::read_unaligned((buf + (n + 1 + slot) * 48) as *const [f32; 12]);
+                    ([m[0], m[1], m[2], m[3]], [m[4], m[5], m[6]])
+                })
+            })
+        };
+        let turns = || legs.map(|leg| leg.map(|(_, slot)| std::ptr::read_unaligned(own(slot) as *const fp::Q)));
+        let mut d = std::ptr::read_unaligned(own(root));
+        let mine = body.hip_seen && d[4..7] == body.hip_last;
+        if mine && turns() == body.raise.legs {
+            return; // the title has not posed since the last pass
+        }
+        // posed from a frame that carries the raise already: it comes out first
+        let pre = match hl_frame_already_lifted(skel, d[6]) {
+            0.0 if mine => body.raise.lift.unwrap_or(0.0),
+            p => p,
+        };
+        if pre != 0.0 {
+            d[6] -= pre;
+            std::ptr::write_unaligned(own(root), d);
+            update(skel);
+        }
+        let was = whole();
+        let now = std::time::Instant::now();
+        let dt = body.raise.at.map_or(0.5, |t| now.duration_since(t).as_secs_f32());
+        body.raise.at = Some(now);
+        body.hip_seen = false;
+        HL_NOW.store(0, Relaxed);
+        let Some((target, up)) = cf::raise_target_m(off, &was, HL_SEATED.load(Relaxed)) else { return };
+        let lift = cf::raise_step_m(target, body.raise.lift, up, dt);
+        body.raise.lift = Some(lift);
+        if !hl_lift_in_range(lift) || !d[6].is_finite() {
+            return;
+        }
+        body.hip_base = [d[4], d[5], d[6]];
+        d[6] += lift;
+        std::ptr::write_unaligned(own(root), d);
+        update(skel);
+        let raised = whole();
+        for (k, leg) in legs.iter().enumerate() {
+            let thigh = std::ptr::read_unaligned(own(leg[0].1) as *const fp::Q);
+            if let Some(q) = cf::plant_leg(&raised[k], thigh, &was[k][2]) {
+                for (j, &(_, slot)) in leg.iter().enumerate() {
+                    std::ptr::write_unaligned(own(slot) as *mut fp::Q, q[j]);
+                }
+            }
+        }
+        update(skel);
+        body.raise.legs = turns();
+        body.hip_last = [d[4], d[5], d[6]];
+        body.hip_seen = true;
+        HL_NOW.store(lift.to_bits(), Relaxed);
     }
 }
 
@@ -1112,9 +1219,39 @@ fn slot_of(s: &Skel, bone: i32) -> Option<usize> {
     (slot >= 0 && i32::from(slot) < s.n).then_some(slot as usize)
 }
 
+/// The script handle of the preview copy or the played character.
+fn handle_of(target: usize, copy: usize, player: usize) -> Option<(u64, u64)> {
+    if target == copy {
+        crate::preview_copy::active_copy(target)
+    } else if target == player {
+        crate::vise_link::invoke(crate::fur_hostility::PLAYER_PED_ID, &[]).map(|r| (r[0], r[1])).filter(|h| (h.0 | h.1) != 0)
+    } else {
+        None
+    }
+}
+
+/// A character's planted ankle over the ground, by body and shoes, measured once a second while they stand at their own
+/// size or taller, where the title plants the feet itself: a small body's feet go down to that height and no further.
+fn measure_ankle(st: &mut St, target: usize, copy: usize, player: usize, size: f32, now: u64) {
+    if now < st.ankle_next {
+        return;
+    }
+    st.ankle_next = now + 1_000;
+    let Some(h) = handle_of(target, copy, player) else { return };
+    if crate::cam_frame::seated(h) != Some(false) || !crate::cam_frame::stands_still(h) {
+        return;
+    }
+    if let Some(over) = crate::cam_frame::feet_over_ground(h).map(|o| o / size).filter(|o| (0.05..=0.22).contains(o)) {
+        st.ankles.insert(st.model, over);
+    }
+}
+
 /// The hips' lift for `target` this pass (`HIP_LIFT`). Script thread: reads the seat, the feet and the ground,
 /// throttling the native probes to `HIP_PROBE_MS` per target so 7 natives do not run every script tick.
-fn hip_lift_now(st: &mut St, target: usize, copy: usize, player: usize, size: f32, on: bool, now: u64) -> f32 {
+fn hip_lift_now(st: &mut St, target: usize, copy: usize, player: usize, size: f32, shown: f32, on: bool, now: u64) -> f32 {
+    if size > 0.999 {
+        measure_ankle(st, target, copy, player, shown, now);
+    }
     if !on || !size.is_finite() || (size - 1.0).abs() <= 0.001 {
         HL_SEATED.store(false, Relaxed);
         st.trim = cf::FeetTrim::default();
@@ -1123,7 +1260,7 @@ fn hip_lift_now(st: &mut St, target: usize, copy: usize, player: usize, size: f3
         st.hip_probe_seated = false;
         return 0.0;
     }
-    let model = cf::standing_hip_lift_m(size, 0.96, 0.25, false);
+    let model = cf::standing_hip_lift_m(size, 0.96, false);
     if st.hip_probe_ped == target && now < st.hip_probe_next {
         HL_SEATED.store(st.hip_probe_seated, Relaxed);
         return if st.hip_probe_seated { 0.0 } else { model + st.trim.trim_m };
@@ -1131,13 +1268,7 @@ fn hip_lift_now(st: &mut St, target: usize, copy: usize, player: usize, size: f3
     let same_ped = st.hip_probe_ped == target;
     st.hip_probe_ped = target;
     st.hip_probe_next = now + HIP_PROBE_MS;
-    let handle = if target == copy {
-        crate::preview_copy::active_copy(target)
-    } else if target == player {
-        crate::vise_link::invoke(crate::fur_hostility::PLAYER_PED_ID, &[]).map(|r| (r[0], r[1])).filter(|h| (h.0 | h.1) != 0)
-    } else {
-        None
-    };
+    let handle = handle_of(target, copy, player);
     // no handle: the model lift, the trim held (no seat or foot to read)
     let Some(h) = handle else {
         st.hip_probe_seated = false;
@@ -1166,7 +1297,12 @@ fn hip_lift_now(st: &mut St, target: usize, copy: usize, player: usize, size: f3
         st.trim = cf::FeetTrim::default();
         st.trim_ped = target;
     }
-    let over = (size < 0.999).then(|| crate::cam_frame::feet_over_ground(h)).flatten();
+    // a stride or a run lifts both feet: only a body standing still is measured, otherwise the trim holds
+    let ankle = st.ankles.get(&st.model).copied().unwrap_or(cf::HIP_ANKLE_M);
+    let over = (size < 0.999 && crate::cam_frame::stands_still(h))
+        .then(|| crate::cam_frame::feet_over_ground(h))
+        .flatten()
+        .map(|o| o - ankle * shown + cf::HIP_ANKLE_M * size);
     model + st.trim.step(size, model, 0.96, over)
 }
 
@@ -1179,17 +1315,16 @@ fn bind(base: usize, s: &Skel, values: &fp::Values, jv: &jg::Values, fv: &cf::Va
     for i in 0..cf::N {
         fit_off[i] = fv.metres(i);
     }
-    let hip_lift_m = if hip_lift_on {
-        cf::standing_hip_lift_m(body_size, 0.96, 0.25, false)
-    } else {
-        0.0
-    };
-    let hip_root = if hip_lift_m != 0.0 {
+    let sized = hip_lift_on && (body_size - 1.0).abs() > 0.001;
+    let hip_root = if sized {
         idx("skel_root").or_else(|| idx("skel_pelvis")).and_then(|b| slot_of(s, b).map(|sl| (b, sl)))
     } else {
         None
     };
-    let hl_active = hip_lift_m != 0.0 && hip_root.is_some();
+    let hl_active = hip_root.is_some();
+    let joint = |n: &str| idx(n).and_then(|b| slot_of(s, b).map(|sl| (b, sl)));
+    let leg = |side: &str| Some([joint(&format!("skel_{side}_thigh"))?, joint(&format!("skel_{side}_calf"))?, joint(&format!("skel_{side}_foot"))?]);
+    let legs = if body_size > 1.0 && hl_active { leg("l").and_then(|l| Some([l, leg("r")?])) } else { None };
     let mut body = SetBody {
         slots: s.n,
         count: s.count,
@@ -1206,6 +1341,8 @@ fn bind(base: usize, s: &Skel, values: &fp::Values, jv: &jg::Values, fv: &cf::Va
         hip_base: keep.filter(|k| k.skel == s.obj).map_or([0.0; 3], |k| k.hip_base),
         hip_last: keep.filter(|k| k.skel == s.obj).map_or([0.0; 3], |k| k.hip_last),
         hip_seen: keep.filter(|k| k.skel == s.obj).is_some_and(|k| k.hip_seen),
+        legs,
+        raise: keep.filter(|k| k.skel == s.obj).map_or_else(Raise::default, |k| k.raise),
     };
     let mut missing = 0;
     if JIGGLE_ON.load(Relaxed) {
@@ -1354,6 +1491,9 @@ struct St {
     /// A small body's measured feet trim, and the ped it was measured on.
     trim: cf::FeetTrim,
     trim_ped: usize,
+    /// Planted ankle heights by model (`measure_ankle`) and when to measure again.
+    ankles: HashMap<u64, f32>,
+    ankle_next: u64,
     /// Throttled native probe cache for `hip_lift_now` (`seated` + `feet_over_ground`).
     hip_probe_ped: usize,
     hip_probe_next: u64,
@@ -1520,6 +1660,8 @@ pub fn unload() {
     HL_OWNER.store(0, Release);
     HL_SEATED.store(false, Relaxed);
     HIP_LIFT.store(0, Release);
+    HIP_RAISE.store(0, Release);
+    HL_NOW.store(0, Release);
     if let Some(mut hl) = HL.try_lock_spins(256) {
         hl.clear_all();
     }
@@ -1851,6 +1993,8 @@ pub fn tick() {
         partial: None,
         trim: cf::FeetTrim::default(),
         trim_ped: 0,
+        ankles: HashMap::new(),
+        ankle_next: 0,
         hip_probe_ped: 0,
         hip_probe_next: 0,
         hip_probe_seated: false,
@@ -1984,9 +2128,14 @@ pub fn tick() {
     } else {
         bp::shared::lock().ov.size
     };
-    let body_size = chosen.map_or(1.0, |v| crate::body_shape::shown_size(target).unwrap_or(v));
-    let lift_now = hip_lift_now(st, target, copy, player, body_size, hip_lift_on, now);
+    let own = if target == player { crate::body_shape::player_own_size() } else { bp::shared::lock().own_size };
+    let shown = chosen.map(|v| crate::body_shape::shown_size(target).unwrap_or(v)).or(own).unwrap_or(1.0);
+    // against the character's own size: the title poses for that one (Jason's is 1.027)
+    let body_size = chosen.map_or(1.0, |_| cf::share_of_own(shown, own));
+    let lift_now = hip_lift_now(st, target, copy, player, body_size, shown, hip_lift_on, now);
     HIP_LIFT.store(lift_now.to_bits(), Relaxed);
+    let taller = if hip_lift_on && body_size > 1.001 { body_size - 1.0 } else { 0.0 };
+    HIP_RAISE.store(taller.to_bits(), Relaxed);
     if hip_lift_on && (body_size - 1.0).abs() > 0.001 && HL_STATE.load(Acquire) == 0 {
         install_hl_hooks(base);
     }

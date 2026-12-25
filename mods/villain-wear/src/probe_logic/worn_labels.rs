@@ -32,7 +32,7 @@ pub const MODEL_ANATOMY_SLOTS: [u32; 32] = [
     // fingernails
     0xB7F3_ECA1, 0xC97C_0C01, 0x2F85_56CD,
     // skintone, fitness
-    0x2B7F_9BC8, cac_body_pure::fitness::FITNESS_SLOT,
+    0x2B7F_9BC8, cac_body_pure::FITNESS_SLOT,
 ];
 
 /// Returns `true` if `item`'s known engine slot (`COPY_SLOTS` or `people_slots::learned_slot`)

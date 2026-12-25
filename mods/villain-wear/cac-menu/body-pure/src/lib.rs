@@ -18,7 +18,6 @@ pub mod eyes;
 pub mod face;
 pub mod face_mesh;
 pub mod fit;
-pub mod fitness;
 pub mod garment_rgb;
 pub mod grillz_color;
 pub mod haircol;
@@ -37,6 +36,8 @@ use std::sync::atomic::{AtomicBool, Ordering::Relaxed};
 
 /// The DOF type of the body controls.
 pub const DOF_BODY: u32 = 0x2DEE_FADD;
+/// MetaPed slot of the live fitness shape piece (Modmee 0.31.20 `story_body.inc`).
+pub const FITNESS_SLOT: u32 = 0x1E04_7664;
 /// DOF value clamp (read from a file, written to the game, shown in the UI).
 pub const CTL_MIN: f32 = -0.5;
 pub const CTL_MAX: f32 = 1.5;
@@ -318,6 +319,20 @@ pub fn offered(id: u32) -> bool {
     !forbidden(id) && SLIDERS.iter().any(|s| s.kind.ids().contains(&id))
 }
 
+/// The controls of a slider that this body has (`base`: its own values; empty = not read yet, taken as all). `None`: the
+/// body has none of it. A pair without its "less" half moves the "more" half both ways (Kerosene `wanted`).
+pub fn on_body(kind: Kind, base: &[(u32, f32)]) -> Option<Kind> {
+    let has = |id: u32| base.is_empty() || base.iter().any(|(i, _)| *i == id);
+    match kind {
+        Kind::Single(a) => has(a).then_some(kind),
+        Kind::Pair { more, less } => match (has(more), has(less)) {
+            (true, false) => Some(Kind::Single(more)),
+            (false, false) => None,
+            _ => Some(kind),
+        },
+    }
+}
+
 /// The offered DOF ids, all of them.
 pub fn all_ids() -> Vec<u32> {
     SLIDERS.iter().flat_map(|s| s.kind.ids()).collect()
@@ -406,6 +421,62 @@ pub fn set_position(kind: Kind, base: &dyn Fn(u32) -> f32, ov: &mut Overrides, p
             a && b
         }
     }
+}
+
+/// The fat or the muscle of every body part at once (Kerosene bodyshape.cpp Body Fat and Body Muscle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Mass {
+    Fat,
+    Muscle,
+}
+
+impl Mass {
+    pub const ALL: [Mass; 2] = [Mass::Fat, Mass::Muscle];
+
+    pub fn has(self, s: &Slider) -> bool {
+        s.label.ends_with(match self {
+            Mass::Fat => " fat",
+            Mass::Muscle => " muscle",
+        })
+    }
+
+    /// Its sliders on this body.
+    fn kinds(self, base: &[(u32, f32)]) -> impl Iterator<Item = Kind> + '_ {
+        SLIDERS.iter().filter(move |s| self.has(s)).filter_map(|s| on_body(s.kind, base))
+    }
+}
+
+fn value_in(base: &[(u32, f32)], id: u32) -> f32 {
+    base.iter().find(|(i, _)| *i == id).map_or(0.0, |(_, v)| *v)
+}
+
+/// `(position, lo, hi)` of a `Mass` slider: the averages of its sliders.
+pub fn mass_view(mass: Mass, base: &[(u32, f32)], ov: &Overrides) -> (f32, f32, f32) {
+    let own = |id: u32| value_in(base, id);
+    let (mut sum, mut n) = ((0.0, 0.0, 0.0), 0.0f32);
+    for k in mass.kinds(base) {
+        let (lo, hi) = range(k, &own);
+        sum = (sum.0 + position(k, &own, ov), sum.1 + lo, sum.2 + hi);
+        n += 1.0;
+    }
+    let n = n.max(1.0);
+    (sum.0 / n, sum.1 / n, sum.2 / n)
+}
+
+/// Moves every slider of `mass` the same share of its own way, so that their average is `pos`.
+pub fn set_mass(mass: Mass, base: &[(u32, f32)], ov: &mut Overrides, pos: f32) -> bool {
+    if !pos.is_finite() {
+        return false;
+    }
+    let (_, lo, hi) = mass_view(mass, base, ov);
+    let end = if pos < 0.0 { lo } else { hi };
+    let share = if end == 0.0 { 0.0 } else { (pos / end).min(1.0) };
+    let own = |id: u32| value_in(base, id);
+    for k in mass.kinds(base) {
+        let (lo, hi) = range(k, &own);
+        set_position(k, &own, ov, share * if pos < 0.0 { lo } else { hi });
+    }
+    true
 }
 
 /// Sets the size choice (clamped against `own`); `None` or a value equal to own erases it.

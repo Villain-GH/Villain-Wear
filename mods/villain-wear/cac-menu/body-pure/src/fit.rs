@@ -8,7 +8,7 @@
 
 use std::sync::{Mutex, MutexGuard};
 
-use crate::face::pose_base;
+use crate::face::{pose_base, Q, V3};
 use crate::jiggle::to_local;
 
 #[derive(Clone, Copy, Debug)]
@@ -250,29 +250,129 @@ impl FeetTrim {
     }
 }
 
-/// Computes standing hip-lift in metres for a ped scaled to `body_size` (Modmee v0.37.1 / Kerosene v0.13.0).
-/// - `body_size`: whole-body scale (e.g. 1.0 = own height, 1.15 = 15% taller).
+/// A body's size against the character's own (`None`: not known, then a taller body is left as the title poses it). The
+/// title poses for the own size, so every lift goes by this share and not by the size itself.
+pub fn share_of_own(size: f32, own: Option<f32>) -> f32 {
+    let own = own.filter(|o| o.is_finite() && *o > 0.5).unwrap_or(size.max(1.0));
+    let share = size / own;
+    if share.is_finite() { share } else { 1.0 }
+}
+
+/// How far the hips of a body smaller than the character's own come down, metres in the skeleton's space (0 or below).
+/// - `share`: the size against the own size (`share_of_own`).
 /// - `hip_to_ankle_m`: standing hip-to-ankle vertical distance in skeleton space (~0.90..1.05 m).
-/// - `leg_slack_m`: remaining vertical reach before legs lock straight.
-/// - `seated`: true while in/on a vehicle (seat carries the body -> 0 lift).
+/// - `seated`: true while in/on a vehicle (seat carries the body -> 0).
 ///
 /// The title holds the hips at the body's own height whatever its size (Modmee jiggle.inc, measured 12-08), so a
-/// smaller body's feet hang above the ground: below 1.0 the result is negative, the hips come down by the share the
-/// shorter legs no longer reach, the ankle's share included (Modmee's lift `off * (hip + HL_ANKLE * (1 + off))` with
-/// `off` below 0; lowering never overstretches a leg, so no slack limit).
-pub fn standing_hip_lift_m(body_size: f32, hip_to_ankle_m: f32, leg_slack_m: f32, seated: bool) -> f32 {
-    if seated || !body_size.is_finite() || !hip_to_ankle_m.is_finite() || !leg_slack_m.is_finite() || hip_to_ankle_m <= 0.2 {
+/// smaller body's feet hang above the ground: the hips come down by the share the shorter legs no longer reach, the
+/// ankle's share included. A taller body is raised by `raise_target_m`.
+pub fn standing_hip_lift_m(share: f32, hip_to_ankle_m: f32, seated: bool) -> f32 {
+    if seated || !share.is_finite() || !hip_to_ankle_m.is_finite() || hip_to_ankle_m <= 0.2 || share >= 0.999 {
         return 0.0;
     }
-    if body_size < 0.999 {
-        let off = body_size.max(0.0) - 1.0;
-        return off * (hip_to_ankle_m + HIP_ANKLE_M * (1.0 + off));
+    let off = share.max(0.0) - 1.0;
+    off * (hip_to_ankle_m + HIP_ANKLE_M * (1.0 + off))
+}
+
+/// A bone in the skeleton's space: rotation (x, y, z, w) and place.
+pub type Bone = (Q, V3);
+
+fn minus(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+fn dot(a: V3, b: V3) -> f32 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+fn len(a: V3) -> f32 {
+    dot(a, a).sqrt()
+}
+fn qmul(a: Q, b: Q) -> Q {
+    [
+        a[3] * b[0] + a[0] * b[3] + a[1] * b[2] - a[2] * b[1],
+        a[3] * b[1] - a[0] * b[2] + a[1] * b[3] + a[2] * b[0],
+        a[3] * b[2] + a[0] * b[1] - a[1] * b[0] + a[2] * b[3],
+        a[3] * b[3] - a[0] * b[0] - a[1] * b[1] - a[2] * b[2],
+    ]
+}
+fn conj(q: Q) -> Q {
+    [-q[0], -q[1], -q[2], q[3]]
+}
+/// The shortest turn that takes direction `a` to direction `b`.
+fn arc(a: V3, b: V3) -> Q {
+    let q = [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0], dot(a, b) + len(a) * len(b)];
+    let n = q.iter().map(|v| v * v).sum::<f32>().sqrt();
+    if n > 1e-9 { q.map(|v| v / n) } else { [0.0, 0.0, 0.0, 1.0] }
+}
+
+/// How far a body taller than the character's own is raised, metres in the skeleton's space (Modmee 0.41.1 jiggle.inc
+/// `hl_pose_frame`): the title holds the hips at the own height, so it stands on bent knees. `off`: the share it is taller
+/// by; `legs`: each leg's thigh, calf and foot as the title posed them. Only a standing body is raised, and never
+/// further than both legs reach. Also how much it stands (0 seated or lying, 1 standing).
+pub fn raise_target_m(off: f32, legs: &[[Bone; 3]; 2], seated: bool) -> Option<(f32, f32)> {
+    let hip = legs[0][0].1[2].min(legs[1][0].1[2]) - legs[0][2].1[2].min(legs[1][2].1[2]);
+    let (mut room, mut longest) = (f32::MAX, 0.0f32);
+    for [t, c, f] in legs {
+        let reach = (len(minus(c.1, t.1)) + len(minus(f.1, c.1))) * 0.995;
+        let d = minus(f.1, t.1);
+        let up = reach * reach - d[0] * d[0] - d[1] * d[1];
+        room = room.min(if up > 0.0 { up.sqrt() + d[2] } else { 0.0 });
+        longest = longest.max(reach);
     }
-    if body_size <= 1.001 || leg_slack_m <= 0.0 {
-        return 0.0;
+    if !(off > 0.0 && longest > 0.05 && hip.is_finite() && room.is_finite()) {
+        return None;
     }
-    let want = (body_size - 1.0) * hip_to_ankle_m;
-    want.clamp(0.0, leg_slack_m.min(0.28))
+    let up = if seated { 0.0 } else { ((hip * (1.0 + off) / longest - 0.62) / 0.14).clamp(0.0, 1.0) };
+    let want = off * (hip + HIP_ANKLE_M * (1.0 + off)) * up * up * (3.0 - 2.0 * up);
+    Some((want.min(room).clamp(0.0, 0.45), up))
+}
+
+/// The raise of this pass: a stretched leg's reach jumps within a stride, so it follows its target over a tenth of a
+/// second; a body first seen standing starts at it (`prev` None).
+pub fn raise_step_m(target: f32, prev: Option<f32>, up: f32, dt_s: f32) -> f32 {
+    match prev {
+        None if up >= 0.999 => target,
+        p => {
+            let p = p.unwrap_or(0.0);
+            p + (target - p) * (1.0 - (-dt_s.clamp(0.0, 0.5) / 0.1).exp())
+        }
+    }
+}
+
+/// Bends a raised leg back so its foot stands where it stood (two-bone reach, Modmee / Kerosene). `leg`: thigh, calf and
+/// foot after the raise; `thigh_local`: the thigh's own rotation; `foot`: the foot before the raise. The three bones' own
+/// rotations, or None when the leg cannot be worked out.
+pub fn plant_leg(leg: &[Bone; 3], thigh_local: Q, foot: &Bone) -> Option<[Q; 3]> {
+    let [(qt, t), (qc, k), (_, e)] = *leg;
+    let (a, b, to) = (minus(k, t), minus(e, k), minus(foot.1, t));
+    let (l1, l2, dist) = (len(a), len(b), len(to));
+    if !(l1 > 1e-3 && l2 > 1e-3 && dist > 1e-3) {
+        return None;
+    }
+    let dir = to.map(|v| v / dist);
+    let dist = dist.min((l1 + l2) * 0.998);
+    // the knee stays on the side it is on; a dead straight leg bends by the shin's own lean
+    let off_line = |v: V3| {
+        let along = dot(v, dir);
+        [v[0] - dir[0] * along, v[1] - dir[1] * along, v[2] - dir[2] * along]
+    };
+    let mut pole = off_line(a);
+    if len(pole) < 1e-4 {
+        pole = off_line(b).map(|v| -v);
+    }
+    let pl = len(pole);
+    if !(pl > 1e-5) {
+        return None;
+    }
+    let x = (l1 * l1 - l2 * l2 + dist * dist) / (2.0 * dist);
+    let y = (l1 * l1 - x * x).max(0.0).sqrt();
+    let knee: V3 = std::array::from_fn(|i| dir[i] * x + pole[i] / pl * y);
+    let shin: V3 = std::array::from_fn(|i| dir[i] * dist - knee[i]);
+    let r1 = arc(a, knee);
+    let r2 = arc(crate::face::qrot(r1, b), shin);
+    let (nt, nc) = (qmul(r1, qt), qmul(r2, qmul(r1, qc)));
+    let parent = qmul(qt, conj(thigh_local));
+    let out = [qmul(conj(parent), nt), qmul(conj(nt), nc), qmul(conj(nc), foot.0)];
+    out.iter().flatten().all(|v| v.is_finite()).then_some(out)
 }
 
 // ----------------------------------------------------------------------------------------------- values, file, shared
@@ -402,17 +502,67 @@ mod tests {
 
     #[test]
     fn standing_hip_lift_scales_and_clamps() {
-        assert_eq!(standing_hip_lift_m(1.0, 0.95, 0.20, false), 0.0);
-        assert_eq!(standing_hip_lift_m(1.2, 0.95, 0.20, true), 0.0);
-        assert_eq!(standing_hip_lift_m(0.5, 0.95, 0.20, true), 0.0, "seated: the seat carries the body");
+        assert_eq!(standing_hip_lift_m(1.0, 0.95, false), 0.0);
+        assert_eq!(standing_hip_lift_m(1.2, 0.95, false), 0.0, "taller: raise_target_m");
+        assert_eq!(standing_hip_lift_m(0.5, 0.95, true), 0.0, "seated: the seat carries the body");
         // smaller: the hips come down to where the shorter legs reach the ground, ankle share included, no slack limit
-        assert!((standing_hip_lift_m(0.9, 0.95, 0.20, false) - -0.1 * (0.95 + HIP_ANKLE_M * 0.9)).abs() < 1e-6);
-        assert!((standing_hip_lift_m(0.5, 0.96, 0.25, false) - -0.5 * (0.96 + HIP_ANKLE_M * 0.5)).abs() < 1e-6);
-        assert!(standing_hip_lift_m(0.5, 0.96, 0.25, false) < -0.25, "past the slack");
-        let lift = standing_hip_lift_m(1.10, 1.0, 0.20, false);
-        assert!((lift - 0.10).abs() < 1e-5);
-        // Clamped to leg slack
-        assert!((standing_hip_lift_m(1.25, 1.0, 0.12, false) - 0.12).abs() < 1e-5);
+        assert!((standing_hip_lift_m(0.9, 0.95, false) - -0.1 * (0.95 + HIP_ANKLE_M * 0.9)).abs() < 1e-6);
+        assert!((standing_hip_lift_m(0.5, 0.96, false) - -0.5 * (0.96 + HIP_ANKLE_M * 0.5)).abs() < 1e-6);
+        assert!(standing_hip_lift_m(0.5, 0.96, false) < -0.25, "past the slack");
+    }
+
+    #[test]
+    fn a_size_is_judged_against_the_characters_own() {
+        // Jason's own size is 1.027: at it nothing moves, 1.035 is 0.8 % taller and 1.0 is smaller
+        assert_eq!(share_of_own(1.027, Some(1.027)), 1.0);
+        assert!((share_of_own(1.035, Some(1.027)) - 1.0078).abs() < 1e-4);
+        assert!(share_of_own(1.0, Some(1.027)) < 0.999);
+        assert_eq!(share_of_own(1.1, None), 1.0, "own size not known: a taller body is left alone");
+        assert_eq!(share_of_own(0.8, None), 0.8);
+    }
+
+    const NO_TURN: Q = [0.0, 0.0, 0.0, 1.0];
+
+    /// A leg from its own rotations: hips at `root_z`, thigh and shin 0.5 m down their own bone.
+    fn leg(root_z: f32, own: [Q; 3]) -> [Bone; 3] {
+        let down = [0.0, 0.0, -0.5];
+        let add = |a: V3, b: V3| [a[0] + b[0], a[1] + b[1], a[2] + b[2]];
+        let t = (own[0], [0.1, 0.0, root_z]);
+        let c = (qmul(t.0, own[1]), add(t.1, crate::face::qrot(t.0, down)));
+        let f = (qmul(c.0, own[2]), add(c.1, crate::face::qrot(c.0, down)));
+        [t, c, f]
+    }
+
+    #[test]
+    fn a_raised_body_keeps_its_feet_on_the_ground() {
+        let turn = |a: f32| [(a / 2.0).sin(), 0.0, 0.0, (a / 2.0).cos()];
+        let own = [turn(0.4), turn(-0.8), turn(0.4)];
+        let was = leg(1.0, own);
+        let (lift, up) = raise_target_m(0.05, &[was, was], false).unwrap();
+        assert!(up == 1.0 && lift > 0.02, "{lift} {up}");
+        let new = plant_leg(&leg(1.0 + lift, own), own[0], &was[2]).unwrap();
+        let now = leg(1.0 + lift, new);
+        assert!(len(minus(now[2].1, was[2].1)) < 1e-3, "foot moved: {:?} {:?}", now[2].1, was[2].1);
+        assert!(dot3q(now[2].0, was[2].0) > 0.9999, "the foot keeps its turn");
+        assert!((now[1].1[1] - was[1].1[1]).abs() > 1e-3 && now[1].1[1] * was[1].1[1] > 0.0, "straighter, on the same side");
+        // straight legs reach no further, a seat carries the body, and a crouch is no stance
+        let straight = leg(1.0, [NO_TURN; 3]);
+        assert_eq!(raise_target_m(0.05, &[straight, straight], false).unwrap().0, 0.0);
+        assert_eq!(raise_target_m(0.05, &[was, was], true).unwrap().0, 0.0);
+        let crouch = leg(1.0, [turn(1.2), turn(-2.4), turn(1.2)]);
+        assert_eq!(raise_target_m(0.05, &[crouch, crouch], false).unwrap().0, 0.0);
+    }
+
+    fn dot3q(a: Q, b: Q) -> f32 {
+        a.iter().zip(b).map(|(x, y)| x * y).sum::<f32>().abs()
+    }
+
+    #[test]
+    fn a_raise_follows_its_target_without_a_jump() {
+        assert_eq!(raise_step_m(0.05, None, 1.0, 0.016), 0.05);
+        assert!(raise_step_m(0.05, None, 0.5, 0.016) < 0.01);
+        let next = raise_step_m(0.05, Some(0.02), 1.0, 0.016);
+        assert!(next > 0.02 && next < 0.03);
     }
 
     /// The feet over the ground after a lift: the body floats by its legs' share, and the lift moves the feet by `k` per
@@ -425,7 +575,7 @@ mod tests {
     fn feet_trim_plants_small_bodies_whatever_the_space_and_never_swings_past() {
         for size in [0.5f32, 0.65, 0.8] {
             for k in [size, 1.0] {
-                let model = standing_hip_lift_m(size, 0.96, 0.25, false);
+                let model = standing_hip_lift_m(size, 0.96, false);
                 let mut t = FeetTrim::default();
                 let mut over = feet(size, k, model);
                 let mut last_err = over - HIP_ANKLE_M * size;
@@ -444,7 +594,7 @@ mod tests {
 
     #[test]
     fn feet_trim_holds_without_a_trustworthy_measurement_and_is_off_at_own_size() {
-        let model = standing_hip_lift_m(0.5, 0.96, 0.25, false);
+        let model = standing_hip_lift_m(0.5, 0.96, false);
         let mut t = FeetTrim::default();
         let first = t.step(0.5, model, 0.96, Some(0.3));
         assert!((-TRIM_STEP_M..0.0).contains(&first));
@@ -453,10 +603,10 @@ mod tests {
             assert_eq!(t.step(0.5, model, 0.96, over), first, "{over:?}");
         }
         // another size: starts over
-        assert_eq!(t.step(0.6, standing_hip_lift_m(0.6, 0.96, 0.25, false), 0.96, None), 0.0);
+        assert_eq!(t.step(0.6, standing_hip_lift_m(0.6, 0.96, false), 0.96, None), 0.0);
         // own size and taller: none, whatever is measured
         for size in [1.0f32, 0.9995, 1.2] {
-            assert_eq!(t.step(size, standing_hip_lift_m(size, 0.96, 0.25, false), 0.96, Some(0.4)), 0.0);
+            assert_eq!(t.step(size, standing_hip_lift_m(size, 0.96, false), 0.96, Some(0.4)), 0.0);
         }
         // bounded: a measurement that keeps saying "floating" never takes the hips below the legs' share
         let mut t = FeetTrim::default();

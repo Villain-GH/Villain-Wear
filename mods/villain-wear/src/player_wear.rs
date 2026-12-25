@@ -266,13 +266,12 @@ pub fn request_restore() {
     emit("player_wear_restore_requested", &[]);
 }
 
-/// UI thread, a confirmed Wear: the body, face, walk, fitness, eye and panel choices of the character in the menu are
+/// UI thread, a confirmed Wear: the body, face, walk, eye and panel choices of the character in the menu are
 /// saved. True: the eye colour changed.
 pub fn save_sliders() -> bool {
     crate::body_shape::wear_save();
     crate::walk_style::wear_save();
     crate::face_sculpt::wear_save();
-    crate::fitness::wear_save();
     let eye_changed = crate::eye_colour::wear_save();
     crate::addon_host::panels_wear_save();
     eye_changed

@@ -6,8 +6,8 @@ mods/villain-wear/NOTICE-Z-ROX.md, THIRD-PARTY-LICENSES.txt, RUST-STD-COPYRIGHT.
 Source revision
   repository   : the author's fork of PengVIn (https://github.com/lobomfz/PengVIn).
                  The commit is not pushed to that repository; this archive is its published form.
-  commit       : 218d80690d0a4b7ccb5539e4a768767025d7db61
-  subject      : villain-wear 0.2.3
+  commit       : e58fa37376e9e29282c888dec7ee6bfffc8f7aec
+  subject      : fix(villain-wear): Weight and Muscle change the body, and body sliders keep working after a change of clothes
   this archive : git archive of that commit, paths mods/villain-wear, crates/pengvin-mod, LICENSE,
                  rust-toolchain.toml, rustfmt.toml, clippy.toml; plus the files listed under
                  "Added for publication".
@@ -22,7 +22,7 @@ Binaries this corresponds to (GitHub release v0.2.3 of Villain-GH/Villain-Wear)
           Built from the tag by .github/workflows/ci.yml, x86-64-v2. Its checksum is in the release's
           SHA256SUMS-Linux.txt, and `gh attestation verify` shows where it was built.
   Windows Villain-Wear-v0.2.3.zip : villain-wear.dll (also attached on its own)
-          sha256 6d3f82c5dc7ff25ea7ee0abe1826c9f89f9bed2147bcd00c40c17b7aa13a9792
+          sha256 61ca36c6f25415d95129d1cccba82f142a400f2394f131fcbc93f55a850a79b7
           Built from the commit with mods/villain-wear/windows/build.sh (output cac_menu.dll,
           renamed villain-wear.dll).
 

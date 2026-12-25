@@ -169,7 +169,6 @@ pub(crate) fn step(thread: usize, frame: u32, tls_block: impl FnOnce(usize) -> O
             crate::garment_rgb::on_save_load();
             let _ = std::panic::catch_unwind(|| crate::preview_copy::on_save_load(base));
             let _ = std::panic::catch_unwind(crate::appearance::on_save_load);
-            let _ = std::panic::catch_unwind(crate::fitness::on_save_load);
             let _ = std::panic::catch_unwind(crate::menu_calm::on_save_load);
             let _ = std::panic::catch_unwind(crate::parlor::on_save_load);
             let _ = std::panic::catch_unwind(crate::story_body::on_save_load);
@@ -251,7 +250,6 @@ const FEATURES: &[(&str, fn())] = &[
     ("preview_copy", crate::preview_copy::tick),
     ("outfits", crate::outfits::tick),
     ("body_shape", crate::body_shape::tick),
-    ("fitness", crate::fitness::tick_script),
     ("face_sculpt", crate::face_sculpt::tick),
     ("hair_colour", crate::hair_colour::tick),
     ("skin_tone", crate::skin_tone::tick),

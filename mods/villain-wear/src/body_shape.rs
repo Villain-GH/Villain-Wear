@@ -97,6 +97,8 @@ struct St {
     last_rev: u64,
     dirty_at: Option<u64>,
     let_go_logged: Vec<u32>,
+    /// The controls the user moved on this character: held whatever the title writes (Modmee `F5ModelControls::manual`).
+    manual: Vec<u32>,
     diff_logged: bool,
     ready_logged: bool,
     refused_logged: bool,
@@ -162,7 +164,18 @@ fn store_of(base: usize, ped: usize) -> Option<usize> {
     rd(c + 0x10 + i * 8)
 }
 
-/// The offered body DOFs of a store: `(id, slot)`.
+/// Adds the controls `base` does not have yet: a piece can bring its controls long after the body stood (Kerosene
+/// `readBase`). The ones we wrote are never read as the character's own.
+fn add_own(base: &mut Vec<(u32, f32)>, seen: impl Iterator<Item = (u32, f32)>, wrote: &[u32]) {
+    for (id, v) in seen {
+        if !wrote.contains(&id) && !base.iter().any(|(i, _)| *i == id) {
+            base.push((id, v));
+        }
+    }
+}
+
+/// The offered body DOFs of a store: `(id, slot)`. Read on every pass (Modmee `dofs_of`): the title moves the slots
+/// when other pieces are worn.
 fn scan_slots(store: usize) -> Option<Vec<(u32, u16)>> {
     let list = rd(store + 0x20)?;
     let n = crate::mem::u32(store + 0x50).filter(|n| (1..=MAX_DOFS).contains(n))? as usize;
@@ -455,9 +468,10 @@ pub(crate) fn player_dressed() {
     PLAYER_DRESSES.fetch_add(1, Relaxed);
 }
 
-/// What to do with a chosen control of the played character.
-fn player_decision(hold: &mut bp::Hold, worn: bool, id: u32, cur: f32, want: f32, now: u64) -> bp::Decision {
+/// What to do with a chosen control. `worn`: the user set it this session.
+fn held_decision(hold: &mut bp::Hold, worn: bool, id: u32, cur: f32, want: f32, now: u64) -> bp::Decision {
     if worn {
+        hold.reset(id);
         return if (cur - want).abs() <= bp::EPS { bp::Decision::InSync } else { bp::Decision::Write };
     }
     hold.decide_mode(id, cur, want, now, true, false)
@@ -599,6 +613,9 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
             model_let_go_clear(p.model, id);
         }
     }
+    let Some(slots) = scan_slots(p.store) else { return };
+    p.slots = slots;
+    add_own(&mut p.base, p.slots.iter().filter_map(|&(id, s)| read_dof(p.store, s).map(|v| (id, v))), &p.written_ids);
     let worn = worn_now(p.model);
     if p.report_at.is_some_and(|t| now >= t) {
         p.report_at = None;
@@ -613,7 +630,7 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
         let Some(slot) = p.slots.iter().find(|(i, _)| *i == id).map(|(_, s)| *s) else { continue };
         let Some(cur) = read_dof(p.store, slot) else { continue };
         // Modmee plugin.cpp:3763-3816 method: let go of a control the game keeps rewriting, do not fight it every tick.
-        match player_decision(&mut p.hold, worn, id, cur, want, now) {
+        match held_decision(&mut p.hold, worn, id, cur, want, now) {
             bp::Decision::Write => {
                 if set_param(base, p.store, id, want) && !p.written_ids.contains(&id) {
                     p.written_ids.push(id);
@@ -665,6 +682,8 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
                     c.hold.seed_let_go(&model_let_go_ids(p.model));
                 }
             }
+            let Some(cslots) = scan_slots(c.store) else { continue };
+            c.slots = cslots;
             for &(id, want) in &p.ov.ctl {
                 let Some(slot) = c.slots.iter().find(|(i, _)| *i == id).map(|(_, s)| *s) else { continue };
                 let Some(cur) = read_dof(c.store, slot) else { continue };
@@ -681,6 +700,18 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
             }
         }
     }
+}
+
+/// The own values of the controls we changed on the played character, when they are `model`.
+fn player_own_of_written(model: u64) -> Vec<(u32, f32)> {
+    let Ok(g) = PLAYER_ST.try_lock() else { return Vec::new() };
+    let Some(p) = g.as_ref().filter(|p| p.model == model) else { return Vec::new() };
+    p.base.iter().filter(|(id, _)| p.written_ids.contains(id)).copied().collect()
+}
+
+/// The played character's own size, as the title made them.
+pub(crate) fn player_own_size() -> Option<f32> {
+    PLAYER_ST.try_lock().ok()?.as_ref()?.own_size
 }
 
 /// Effective whole-body size currently applied to the played character, or `None` when none is written.
@@ -773,6 +804,7 @@ pub fn tick() {
         last_rev: 0,
         dirty_at: None,
         let_go_logged: Vec::new(),
+        manual: Vec::new(),
         diff_logged: false,
         ready_logged: false,
         refused_logged: false,
@@ -870,6 +902,7 @@ pub fn tick() {
         TARGET.store(target, Relaxed);
         if model != st.model {
             st.model = model;
+            st.manual.clear();
             let l = load_file(model);
             if let Some(o) = l.own {
                 st.own.entry(model).or_insert(o);
@@ -890,31 +923,37 @@ pub fn tick() {
         publish_not_ready(st);
         return;
     };
-    if store != st.store || st.slots.is_empty() {
-        let Some(slots) = scan_slots(store) else {
-            publish_not_ready(st);
-            return;
-        };
+    let Some(slots) = scan_slots(store) else {
+        publish_not_ready(st);
+        return;
+    };
+    if store != st.store || slots.len() != st.slots.len() {
         note_with("store", || format!("ped={target:#x} store={store:#x} body_dofs={}", slots.len()));
-        st.store = store;
-        st.slots = slots;
     }
-    // the character's own values: from the played ped before we write to it; the copy borrows them
-    let slot_vals = |st: &St, ped_store: usize| -> Vec<(u32, f32)> { st.slots.iter().filter_map(|(id, s)| read_dof(ped_store, *s).map(|v| (*id, v))).collect() };
-    if !st.bases.contains_key(&model) {
-        let v = slot_vals(st, store);
+    st.store = store;
+    st.slots = slots;
+    // the character's own values, read on the copy; a control we changed on the played character may have come over with
+    // the copy, so its own value is the one read there before our first write
+    let slot_vals = |slots: &[(u32, u16)], ped_store: usize| -> Vec<(u32, f32)> { slots.iter().filter_map(|(id, s)| read_dof(ped_store, *s).map(|v| (*id, v))).collect() };
+    let known = st.bases.get(&model).map_or(0, Vec::len);
+    if known == 0 || st.slots.iter().any(|(id, _)| !st.bases[&model].iter().any(|(i, _)| i == id)) {
+        let seen = slot_vals(&st.slots, store);
+        let base_now = st.bases.entry(model).or_default();
+        add_own(base_now, player_own_of_written(model).into_iter(), &st.written.ids);
+        add_own(base_now, seen.into_iter(), &st.written.ids);
         // a new person's controls can arrive a moment after their pieces (Modmee other_look.inc): read again next tick
-        if v.is_empty() {
+        if base_now.is_empty() {
             publish_not_ready(st);
             return;
         }
-        st.bases.insert(model, v);
-        note_with("base", || format!("model={model:#x} dofs={} from_copy={}", st.bases[&model].len(), target == copy));
+        if base_now.len() != known {
+            note_with("base", || format!("model={model:#x} dofs={} from_copy={}", base_now.len(), target == copy));
+        }
     }
     if !st.diff_logged && target == copy && player != 0 {
         // does the copy carry the played character's shape? (verify live)
         if let Some(ps) = store_of(base, player) {
-            let pv = slot_vals(st, ps);
+            let pv = scan_slots(ps).map(|s| slot_vals(&s, ps)).unwrap_or_default();
             let cv = &st.bases[&model];
             let diff = pv.iter().filter(|(i, v)| cv.iter().any(|(j, w)| j == i && (w - v).abs() > 1e-4)).count();
             st.diff_logged = true;
@@ -942,7 +981,12 @@ pub fn tick() {
         g.own_size = own;
         // for the body presets: whoever stands here can be taken from the Character tab from now on
         match g.bodies.iter_mut().find(|b| b.model == model) {
-            Some(b) => b.size = b.size.or(own),
+            Some(b) => {
+                b.size = b.size.or(own);
+                if b.base.len() != basev.len() {
+                    b.base = basev.clone();
+                }
+            }
             None => {
                 let female = g.female;
                 g.bodies.push(shared::Body { model, female, base: basev.clone(), size: own });
@@ -962,7 +1006,11 @@ pub fn tick() {
         st.hold.reset(*id);
         model_let_go_clear(model, *id);
         st.let_go_logged.retain(|i| i != id);
+        if !st.manual.contains(id) {
+            st.manual.push(*id);
+        }
     }
+    let worn = worn_now(model);
     if rev != st.last_rev {
         st.last_rev = rev;
         st.dirty_at = Some(now);
@@ -986,8 +1034,8 @@ pub fn tick() {
         let changed = (cur - want).abs() > bp::EPS;
         if chosen.is_some() {
             // Modmee plugin.cpp:3763-3816 method: a control the game animates is let go after too many rewrites
-            // instead of being fought every tick (the same `bp::Hold` the clone loop uses).
-            match st.hold.decide_mode(id, cur, want, now, true, false) {
+            // instead of being fought every tick (the same `bp::Hold` the clone loop uses), unless the user set it.
+            match held_decision(&mut st.hold, worn || st.manual.contains(&id), id, cur, want, now) {
                 bp::Decision::Write => {}
                 bp::Decision::LetGo => {
                     model_let_go_add(model, id);
@@ -1287,11 +1335,18 @@ mod tests {
     fn a_worn_body_is_never_let_go_on_the_played_character() {
         let run = |worn: bool, n: u64| {
             let mut hold = bp::Hold::new();
-            (0..n).map(|i| player_decision(&mut hold, worn, 7, 0.01 * (i % 5) as f32, 0.8, i * 40)).collect::<Vec<_>>()
+            (0..n).map(|i| held_decision(&mut hold, worn, 7, 0.01 * (i % 5) as f32, 0.8, i * 40)).collect::<Vec<_>>()
         };
         assert!(run(true, 200).iter().all(|d| *d == bp::Decision::Write));
         assert!(run(false, 20).iter().all(|d| *d == bp::Decision::Write));
         assert!(run(false, 200).contains(&bp::Decision::LetGo));
+    }
+
+    #[test]
+    fn late_controls_join_the_own_body_and_ours_never_do() {
+        let mut own = vec![(1, 0.2)];
+        add_own(&mut own, [(1, 0.9), (2, 0.4), (3, 1.5)].into_iter(), &[3]);
+        assert_eq!(own, vec![(1, 0.2), (2, 0.4)]);
     }
 
     #[test]

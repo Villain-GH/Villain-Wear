@@ -153,12 +153,9 @@ pub(super) fn body_face_unworn() -> bool {
     let eyes = e.rev != e.loaded_rev;
     drop(e);
     let addon = cac_body_pure::addon_panel::any_dirty();
-    let fit = cac_body_pure::fitness::lock();
-    let physique = fit.rev != fit.loaded_rev;
-    drop(fit);
     let hc = cac_body_pure::haircol::lock();
     let hair = hc.edit_lead.is_some_and(|l| hc.has_trial() || hc.leads[l].kept != hc.leads[l].worn);
-    body || face || jiggle || eyes || addon || physique || hair
+    body || face || jiggle || eyes || addon || hair
 }
 
 /// A worn chip's name: the catalog's, else `Item XXXXXXXX` (also for items no catalog lists).

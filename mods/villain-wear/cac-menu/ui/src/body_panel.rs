@@ -10,7 +10,6 @@
 //! host repeats a held direction), A puts the slider back or presses Reset all.
 
 use cac_body_pure as bp;
-use cac_body_pure::fitness as fit;
 use cac_body_pure::jiggle as jg;
 use cac_body_pure::presets as ps;
 use cac_body_pure::shared;
@@ -29,7 +28,7 @@ const PRESET_LINE: f32 = 50.0;
 const ROW_H: f32 = 64.0;
 /// A section heading (Overall, Upper body, Lower body, Bounce): space above, the rule below.
 const SECT_H: f32 = 70.0;
-/// A group heading inside a section (Chest, Legs, Physique ...).
+/// A group heading inside a section (Chest, Legs ...).
 const GROUP_H: f32 = 44.0;
 const LABEL_W: f32 = 270.0;
 const VALUE_W: f32 = 130.0;
@@ -47,9 +46,8 @@ enum Row {
     /// A group heading inside a section.
     Head(bp::Group),
     Slider(usize),
-    /// Native game physique attributes (Weight = 14, Muscle = 29; Kerosene 0.12.0).
-    FitnessHead,
-    Fitness(usize),
+    /// The fat (Weight) or the muscle of every body part at once.
+    Mass(bp::Mass),
     /// The Bounce section (`jiggle = on`; Modmee jiggle.inc, KLVS and Z-ROX): its four sliders.
     Bounce(usize),
     /// The Skin page (`skin_tone = on`; Modmee skin.inc, KLVS and Z-ROX): the named swatches, then the sliders.
@@ -141,11 +139,6 @@ pub enum Part {
     Skin,
 }
 
-fn fit_live() -> bool {
-    let g = fit::lock();
-    g.enabled && g.ready
-}
-
 fn rows(part: Part) -> Vec<Row> {
     if part == Part::Skin {
         let mut v = Vec::new();
@@ -167,16 +160,14 @@ fn rows(part: Part) -> Vec<Row> {
         }
     }
     v.extend([Row::Section(Sect::Overall), Row::Size]);
-    if fit_live() {
-        v.push(Row::FitnessHead);
-        v.extend((0..fit::CTLS.len()).map(Row::Fitness));
-    }
+    v.extend(bp::Mass::ALL.map(Row::Mass));
+    let base = shared::lock().base.clone();
     for (sect, groups) in [(Sect::Upper, &UPPER[..]), (Sect::Lower, &LOWER[..])] {
         v.push(Row::Section(sect));
         for &g in groups {
             v.push(Row::Head(g));
             for (i, s) in bp::SLIDERS.iter().enumerate() {
-                if s.group == g {
+                if s.group == g && bp::on_body(s.kind, &base).is_some() {
                     v.push(Row::Slider(i));
                 }
             }
@@ -193,13 +184,13 @@ fn rows(part: Part) -> Vec<Row> {
 }
 
 fn is_head(r: Row) -> bool {
-    matches!(r, Row::Section(_) | Row::Head(_) | Row::FitnessHead)
+    matches!(r, Row::Section(_) | Row::Head(_))
 }
 
 fn row_h(r: Row) -> f32 {
     match r {
         Row::Section(_) => SECT_H,
-        Row::Head(_) | Row::FitnessHead => GROUP_H,
+        Row::Head(_) => GROUP_H,
         Row::Swatches => SWATCH_H,
         Row::Presets => 12.0 + PRESET_LINE * ps::lock().list.len().div_ceil(PRESET_COLS) as f32,
         _ => ROW_H,
@@ -235,22 +226,21 @@ impl View {
             }
             Row::Slider(i) => {
                 let b = |id: u32| self.base(id);
-                let k = bp::SLIDERS[i].kind;
+                let k = bp::on_body(bp::SLIDERS[i].kind, &self.base).unwrap_or(bp::SLIDERS[i].kind);
                 let (lo, hi) = bp::range(k, &b);
                 (bp::position(k, &b, &self.ov), lo, hi)
             }
-            Row::Fitness(i) => (fit::lock().values[i] as f32, fit::MIN_RANK as f32, fit::MAX_RANK as f32),
+            Row::Mass(m) => bp::mass_view(m, &self.base, &self.ov),
             Row::Bounce(i) => (jg::lock().values.0[i], jg::JG_CTLS[i].lo, jg::JG_CTLS[i].hi),
             Row::Skin(i) => (sk::lock().values.0[i], sk::SK_CTLS[i].lo, sk::SK_CTLS[i].hi),
             Row::Gait => (f32::from(wk::lock().gait), 0.0, f32::from(wk::GAIT_MAX)),
-            Row::Section(_) | Row::Head(_) | Row::FitnessHead | Row::Swatches | Row::Presets | Row::PresetBtns => (0.0, 0.0, 1.0),
+            Row::Section(_) | Row::Head(_) | Row::Swatches | Row::Presets | Row::PresetBtns => (0.0, 0.0, 1.0),
         }
     }
-    /// The row's "own" value: size its own, fitness its loaded rank, bounce its default, sliders 0.
+    /// The row's "own" value: size its own, bounce its default, sliders 0.
     fn own_at(&self, r: Row) -> f32 {
         match r {
             Row::Size => self.own.unwrap_or(1.0),
-            Row::Fitness(_) => fit::DEFAULT_RANK as f32,
             Row::Bounce(i) => jg::JG_CTLS[i].def,
             Row::Skin(i) => sk::SK_CTLS[i].def,
             _ => 0.0,
@@ -279,7 +269,7 @@ pub fn available() -> bool {
 /// The feature is on and its game routines matched (the DLL may not have a ped yet): the screen shows the sliders
 /// (dimmed with the reason) instead of the locked rows.
 pub fn enabled() -> bool {
-    shared::lock().enabled || fit_live() || jg::lock().enabled
+    shared::lock().enabled || jg::lock().enabled
 }
 
 /// The Skin tab's controls are on (`skin_tone = on`).
@@ -310,11 +300,10 @@ fn row_live(r: Row) -> bool {
     match r {
         Row::Bounce(_) => jg::lock().enabled,
         Row::Skin(_) | Row::Swatches => sk::lock().enabled,
-        Row::Fitness(_) => fit_live(),
-        Row::Size | Row::Slider(_) => shared::available(),
+        Row::Size | Row::Mass(_) | Row::Slider(_) => shared::available(),
         Row::Gait => walk_live(),
         Row::Presets | Row::PresetBtns => ps::lock().enabled && shared::available(),
-        Row::Section(_) | Row::Head(_) | Row::FitnessHead => false,
+        Row::Section(_) | Row::Head(_) => false,
     }
 }
 
@@ -498,7 +487,7 @@ impl BodyPanel {
                     self.scroll_to_focus(view);
                     return true;
                 }
-                if let (Some(r), true) = (list[self.focus], shared::available() || matches!(list[self.focus], Some(Row::Bounce(_) | Row::Fitness(_) | Row::Skin(_) | Row::Swatches | Row::Gait | Row::Presets))) {
+                if let (Some(r), true) = (list[self.focus], shared::available() || matches!(list[self.focus], Some(Row::Bounce(_) | Row::Skin(_) | Row::Swatches | Row::Gait | Row::Presets))) {
                     if r == Row::Presets {
                         let g = ps::lock();
                         let (n, at) = (g.list.len() as i64, g.sel.map_or(-1, |i| i as i64));
@@ -600,10 +589,6 @@ impl BodyPanel {
                 Row::Head(gr) => {
                     g.text(group_label(gr), rect.x, rect.y + 26.0, T_BODY, Weight::Semibold, IVORY);
                 }
-                Row::FitnessHead => {
-                    g.text("Physique", rect.x, rect.y + 26.0, T_BODY, Weight::Semibold, IVORY);
-                    g.text_in("Lucia and Jason only", Rect::new(rect.x, rect.y + 6.0, rect.w, 28.0), T_CAPTION, Weight::Regular, MIST_DIM, Align::Right);
-                }
                 Row::Presets => {
                     let (names, sel): (Vec<String>, Option<usize>) = {
                         let p = ps::lock();
@@ -680,17 +665,17 @@ impl BodyPanel {
     fn draw_row(&self, g: &mut Gfx, v: &View, r: Row, rect: Rect) {
         let label = match r {
             Row::Size => "Size".to_string(),
-            Row::Fitness(i) => nice(fit::CTLS[i].label.trim_end_matches(" (Game)")),
+            Row::Mass(bp::Mass::Fat) => "Weight".to_string(),
+            Row::Mass(bp::Mass::Muscle) => "Muscle".to_string(),
             Row::Slider(i) => nice(bp::SLIDERS[i].label),
             Row::Bounce(i) => bounce_label(i).to_string(),
             Row::Skin(i) => nice(sk::SK_CTLS[i].label),
             Row::Gait => "Preview gait".to_string(),
-            Row::Section(_) | Row::Head(_) | Row::FitnessHead | Row::Swatches | Row::Presets | Row::PresetBtns => return,
+            Row::Section(_) | Row::Head(_) | Row::Swatches | Row::Presets | Row::PresetBtns => return,
         };
         let live = match r {
             Row::Bounce(_) => jg::lock().enabled,
             Row::Skin(_) => sk::lock().enabled,
-            Row::Fitness(_) => fit_live(),
             Row::Gait => walk_live(),
             _ => v.ready,
         };
@@ -705,7 +690,6 @@ impl BodyPanel {
         g.rrect(Rect::new(tr.x + tr.w * mark - 1.0, tr.y - 7.0, 2.0, 20.0), 1.0, MIST_DIM);
         let changed = match r {
             Row::Size => v.ov.size.is_some(),
-            Row::Fitness(i) => fit::lock().values[i] != fit::DEFAULT_RANK,
             Row::Bounce(i) => (pos - jg::JG_CTLS[i].def).abs() > 1e-6,
             Row::Skin(i) => (pos - sk::SK_CTLS[i].def).abs() > 1e-6,
             Row::Gait => pos.round() >= 1.0,
@@ -719,7 +703,6 @@ impl BodyPanel {
         g.circle(tr.x + tr.w * t, tr.y + 3.0, 11.0, knob);
         let text = match r {
             Row::Size => format!("{:.3}x", pos),
-            Row::Fitness(_) => format!("{}", pos.round() as i32),
             Row::Bounce(_) => format!("{:.2}", pos),
             Row::Skin(i) => sk::value_text_own(i, pos, sk::lock().own),
             Row::Gait => wk::gait_label(pos.round().clamp(0.0, 3.0) as u8).to_string(),
@@ -748,7 +731,7 @@ impl BodyPanel {
         }
         self.clamp_scroll(view);
         let Some((mx, my)) = mouse else { return used };
-        let any_live = if self.part == Part::Skin { sk::lock().enabled } else { shared::available() || fit_live() || jg::lock().enabled || walk_live() };
+        let any_live = if self.part == Part::Skin { sk::lock().enabled } else { shared::available() || jg::lock().enabled || walk_live() };
         if !any_live {
             return used || inside && click;
         }
@@ -828,14 +811,9 @@ impl BodyPanel {
             Row::Slider(i) => {
                 shared::ui_set_slider(i, pos.unwrap_or(0.0));
             }
-            Row::Fitness(i) => match pos {
-                Some(v) => {
-                    fit::ui_set(i, v.round() as i32);
-                }
-                None => {
-                    fit::ui_reset_one(i);
-                }
-            },
+            Row::Mass(m) => {
+                shared::ui_set_mass(m, pos.unwrap_or(0.0));
+            }
             Row::Bounce(i) => {
                 jg::ui_set(i, pos.unwrap_or(jg::JG_CTLS[i].def));
             }
@@ -845,7 +823,7 @@ impl BodyPanel {
             Row::Gait => {
                 wk::ui_gait(pos.unwrap_or(0.0));
             }
-            Row::Section(_) | Row::Head(_) | Row::FitnessHead | Row::Swatches | Row::Presets | Row::PresetBtns => {}
+            Row::Section(_) | Row::Head(_) | Row::Swatches | Row::Presets | Row::PresetBtns => {}
         }
     }
 }
@@ -853,7 +831,6 @@ impl BodyPanel {
 /// Every Body control back to the character's own (Body's Reset all).
 fn reset_body() {
     shared::ui_reset_all();
-    fit::ui_reset_all();
     if jg::lock().enabled {
         for (i, c) in jg::JG_CTLS.iter().enumerate() {
             jg::ui_set(i, c.def);
@@ -888,25 +865,17 @@ mod tests {
         assert_eq!(l[0], None);
         assert_eq!(l[1], Some(Row::Size));
         assert!(l.iter().flatten().all(|r| !is_head(*r)));
-        assert_eq!(l.len(), 2 + bp::SLIDERS.len());
+        assert_eq!(l.len(), 2 + bp::Mass::ALL.len() + bp::SLIDERS.len());
     }
 
     #[test]
-    fn fitness_enabled_does_not_deadlock_rows_or_enabled() {
+    fn a_control_the_body_lacks_has_no_row() {
         let _g = crate::GLOBAL_BODY_TEST_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-        let prev = fit::lock().clone();
-        {
-            let mut g = fit::lock();
-            g.enabled = true;
-            g.ready = true;
-            g.lead = Some(0);
-            g.values = [70, 50];
-            g.own = [50, 50];
-        }
-        assert!(enabled());
-        assert!(row_live(Row::Fitness(0)));
-        assert!(rows(Part::Body).contains(&Row::Fitness(0)));
-        *fit::lock() = prev;
+        let base: Vec<(u32, f32)> = bp::SLIDERS[1..].iter().flat_map(|s| s.kind.ids()).map(|id| (id, 0.0)).collect();
+        let prev = std::mem::replace(&mut shared::lock().base, base);
+        let r = rows(Part::Body);
+        shared::lock().base = prev;
+        assert!(!r.contains(&Row::Slider(0)) && r.contains(&Row::Slider(1)));
     }
 
     /// Heading names of a page, in order.
@@ -916,7 +885,6 @@ mod tests {
             .filter_map(|r| match r {
                 Row::Section(s) => Some(s.label().to_string()),
                 Row::Head(g) => Some(group_label(g).to_string()),
-                Row::FitnessHead => Some("Physique".to_string()),
                 _ => None,
             })
             .collect()
@@ -947,8 +915,7 @@ mod tests {
                 let n = r.get(i + 1).copied();
                 let ok = match x {
                     Row::Section(_) => matches!(n, Some(Row::Head(_) | Row::Size | Row::Bounce(_))),
-                    Row::Head(_) => matches!(n, Some(Row::Slider(_))),
-                    _ => matches!(n, Some(Row::Fitness(_))),
+                    _ => matches!(n, Some(Row::Slider(_))),
                 };
                 assert!(ok, "orphan heading {x:?}");
             }
@@ -981,7 +948,6 @@ mod tests {
     fn labels_are_short_title_case() {
         assert_eq!(nice("Breast shape: round"), "Breast Roundness");
         assert_eq!(nice("Love handles fat"), "Love Handles Fat");
-        assert_eq!(nice("Weight (Game)".trim_end_matches(" (Game)")), "Weight");
         assert!(bp::SLIDERS.iter().all(|s| !nice(s.label).contains(':')));
     }
 }

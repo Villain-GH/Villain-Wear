@@ -49,15 +49,20 @@ fn pad_moves_body_sliders_and_reset_row_clears() {
     step(&mut app, &mut cv, &[Key::Left]);
     let shrunk = shared::lock().ov.size.expect("Left steps below own down to 0.80");
     assert!((0.80..1.0).contains(&shrunk), "{shrunk}");
-    // next row: first slider
-    step(&mut app, &mut cv, &[Key::Down, Key::Right, Key::Right, Key::Right]);
+    // next row: Weight, every fat control at once
+    step(&mut app, &mut cv, &[Key::Down, Key::Right, Key::Right]);
+    assert_eq!(shared::lock().ov.ctl.len(), 12, "every fat control moved");
+    step(&mut app, &mut cv, &[Key::Accept]);
+    assert!(shared::lock().ov.ctl.is_empty(), "A puts the weight back");
+    // past Muscle: first slider
+    step(&mut app, &mut cv, &[Key::Down, Key::Down, Key::Right, Key::Right, Key::Right]);
     assert_eq!(shared::lock().ov.ctl.len(), 1, "one slider moved");
     step(&mut app, &mut cv, &[Key::Accept]);
     assert!(shared::lock().ov.ctl.is_empty(), "A puts the slider back");
-    // change again, then Up to Size, Up to Reset all, A
+    // change again, then Up past Muscle, Weight and Size to Reset all, A
     step(&mut app, &mut cv, &[Key::Left]);
     assert_eq!(shared::lock().ov.ctl.len(), 1);
-    step(&mut app, &mut cv, &[Key::Up, Key::Up, Key::Accept]);
+    step(&mut app, &mut cv, &[Key::Up, Key::Up, Key::Up, Key::Up, Key::Accept]);
     assert!(shared::lock().ov.is_empty(), "Reset all");
     let mut g = shared::lock();
     g.enabled = false;

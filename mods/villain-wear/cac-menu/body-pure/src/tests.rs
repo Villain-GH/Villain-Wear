@@ -390,3 +390,41 @@ fn small_gate_tightens_at_once_and_loosens_after_settling() {
     assert!(!g.update(Some((4, true)), 1, t4));
     assert!(g.update(Some((4, true)), 1, t4 + SMALL_SETTLE_MS));
 }
+
+#[test]
+fn weight_and_muscle_move_every_part_the_same_share() {
+    let fat: Vec<_> = SLIDERS.iter().filter(|s| Mass::Fat.has(s)).collect();
+    let muscle: Vec<_> = SLIDERS.iter().filter(|s| Mass::Muscle.has(s)).collect();
+    assert_eq!((fat.len(), muscle.len()), (12, 14), "every fat and muscle control of the title");
+    // a trained body: its muscles stand high already, its belly fat not
+    let mut base: Vec<(u32, f32)> = all_ids().into_iter().map(|id| (id, 0.0)).collect();
+    for (id, v) in &mut base {
+        if muscle.iter().any(|s| s.kind.ids().contains(id)) {
+            *v = 1.0;
+        }
+    }
+    let own = |id: u32| base.iter().find(|(i, _)| *i == id).unwrap().1;
+    let mut ov = Overrides::new();
+    let (pos, lo, hi) = mass_view(Mass::Muscle, &base, &ov);
+    assert!(pos == 0.0 && (lo + 1.5).abs() < 1e-5 && (hi - 0.5).abs() < 1e-5);
+    assert!(set_mass(Mass::Muscle, &base, &mut ov, hi));
+    assert!(muscle.iter().all(|s| (position(s.kind, &own, &ov) - 0.5).abs() < 1e-5), "more muscle than the trained body has");
+    assert!(set_mass(Mass::Fat, &base, &mut ov, 0.75));
+    assert!((mass_view(Mass::Fat, &base, &ov).0 - 0.75).abs() < 1e-5, "the knob stands where it was put");
+    assert!(ov.get(0xefc8_58c0).is_some_and(|v| v > 0.7) && ov.get(0x3346_33c1).is_some_and(|v| v > 0.7), "belly and neck");
+    assert!(set_mass(Mass::Fat, &base, &mut ov, -0.5));
+    assert!(ov.get(0xefc8_58c0).is_none() && ov.get(0x74a5_940e).is_some());
+    assert!(set_mass(Mass::Fat, &base, &mut ov, 0.0) && set_mass(Mass::Muscle, &base, &mut ov, 0.0));
+    assert!(ov.is_empty(), "0 is the character's own");
+    assert!(!set_mass(Mass::Fat, &base, &mut ov, f32::NAN));
+}
+
+#[test]
+fn a_slider_uses_the_controls_the_body_has() {
+    let pair = Kind::Pair { more: 1, less: 2 };
+    assert_eq!(on_body(pair, &[]), Some(pair), "not read yet");
+    assert_eq!(on_body(pair, &[(1, 0.0), (2, 0.0)]), Some(pair));
+    assert_eq!(on_body(pair, &[(1, 0.0)]), Some(Kind::Single(1)));
+    assert_eq!(on_body(pair, &[(3, 0.0)]), None);
+    assert_eq!(on_body(Kind::Single(3), &[(1, 0.0)]), None);
+}

@@ -94,12 +94,28 @@ pub fn ui_set_slider(idx: usize, pos: f32) -> bool {
         return false;
     }
     let base: Vec<(u32, f32)> = g.base.clone();
+    let Some(kind) = crate::on_body(sl.kind, &base) else { return false };
     let b = move |id: u32| base.iter().find(|(i, _)| *i == id).map_or(0.0, |(_, v)| *v);
-    let ok = set_position(sl.kind, &b, &mut g.ov, pos);
+    let ok = set_position(kind, &b, &mut g.ov, pos);
     if ok {
         g.rev += 1;
         let ids = sl.kind.ids();
         g.moved.extend(ids);
+    }
+    ok
+}
+
+/// UI: every fat or every muscle slider at once (`pos`: their average, 0 = the character's own).
+pub fn ui_set_mass(mass: crate::Mass, pos: f32) -> bool {
+    let mut g = lock();
+    if !(g.enabled && g.ready) {
+        return false;
+    }
+    let base = g.base.clone();
+    let ok = crate::set_mass(mass, &base, &mut g.ov, pos);
+    if ok {
+        g.rev += 1;
+        g.moved.extend(crate::SLIDERS.iter().filter(|s| mass.has(s)).flat_map(|s| s.kind.ids()));
     }
     ok
 }
