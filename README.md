@@ -37,7 +37,7 @@ Try everything on a live preview, then press **Wear** to put the look on.
 
 ## What you can do
 
-<p align="center"><img src="demos/features.jpg" alt="Clothing, hair, headwear, makeup, fursuits, tattoos, shoes and random looks" width="100%"></p>
+<p align="center"><img src="demos/features.jpg" alt="Before and after: hair, makeup, tattoos, clothing, fursuits, eyes and skin" width="100%"></p>
 
 | | |
 |---|---|
