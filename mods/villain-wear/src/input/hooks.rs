@@ -347,7 +347,9 @@ pub fn draw_own_pointer() -> bool {
 /// Windows logs its cursor decision once per opening; PengVIn has nothing to say.
 pub fn report_cursor(_pos: Option<(f32, f32)>, _canvas: (f32, f32), _target: Option<(u32, u32)>) {}
 
-pub fn drain_into_pointer(sink: &InputSink, p: &mut cac_render::cursor::Pointer) {
+/// Always true: PengVIn itself lets every key go when its window loses the focus (the Windows hooks have to do it and
+/// return false while away).
+pub fn drain_into_pointer(sink: &InputSink, p: &mut cac_render::cursor::Pointer) -> bool {
     static PREV_BTN: AtomicU8 = AtomicU8::new(0);
 
     let d = sink.drain();
@@ -392,4 +394,5 @@ pub fn drain_into_pointer(sink: &InputSink, p: &mut cac_render::cursor::Pointer)
     while let Some(c) = sink.pop_char() {
         p.typed(c);
     }
+    true
 }

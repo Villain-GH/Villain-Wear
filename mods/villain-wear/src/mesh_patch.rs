@@ -1672,7 +1672,8 @@ mod slow_pass_tests {
 
     #[test]
     fn blocks_under_budget_stops_when_deadline_is_exhausted() {
-        let model_buf = vec![0u64; 16];
+        // mapped at start: a heap buffer can sit in a thread arena mapped after the snapshot
+        static MODEL: [std::sync::atomic::AtomicU64; 16] = [const { std::sync::atomic::AtomicU64::new(0) }; 16];
         let vmas = mem::vmas_snapshot_within(0).expect("vmas");
         let empty = Data {
             dirs: [None, None],
@@ -1684,7 +1685,7 @@ mod slow_pass_tests {
             item_mix: HashMap::new(),
         };
         let (cands, partial) = blocks_under_budget(
-            model_buf.as_ptr() as usize,
+            MODEL.as_ptr() as usize,
             &empty,
             &vmas,
             Some((std::time::Instant::now(), 0)),

@@ -241,7 +241,8 @@ unsafe extern "system" fn h_async_key_state(vk: i32) -> i16 {
     let r = catch_unwind(AssertUnwindSafe(|| {
         hide(H_ASYNC);
         observe_open_key(sink, now);
-        if !sink.raw_keyboard_fresh(now) {
+        // the real state is the whole desktop's: keys typed into another program are not the studio's
+        if IN_FRONT.load(Relaxed) && !sink.raw_keyboard_fresh(now) {
             // SAFETY: the same documented call; `real` is the chained GetAsyncKeyState.
             sink.scan_keys(now, |k| unsafe { real(k as i32) } < 0);
         }
@@ -670,6 +671,68 @@ static EVIDENCE: Mutex<Option<cac_input_pure::hostside::CursorEvidence>> = Mutex
 /// does not move once released.
 static CURSOR_FREE: AtomicBool = AtomicBool::new(true);
 
+/// The title's window was in front in the last studio frame. While it is not, the mouse and the keys belong to another
+/// program: they move nothing in the studio, and that program's cursor says nothing about ours.
+static IN_FRONT: AtomicBool = AtomicBool::new(true);
+
+/// Whether the title is in front: a window of this process is, or the one the guarded window sits in.
+fn title_in_front() -> bool {
+    use windows_sys::Win32::System::Threading::GetCurrentProcessId;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{GetAncestor, GetForegroundWindow, GetWindowThreadProcessId, GA_ROOT};
+    let hwnd = GUARD_HWND.load(Acquire);
+    if hwnd == 0 {
+        return true;
+    }
+    // SAFETY: plain queries; a null or closed window just gives 0.
+    unsafe {
+        let fg = GetForegroundWindow();
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(fg, &mut pid);
+        !fg.is_null() && (pid == GetCurrentProcessId() || GetAncestor(hwnd as _, GA_ROOT) == fg)
+    }
+}
+
+/// UI thread, every studio frame: follows the title's window leaving the front and coming back. Returns whether the
+/// studio may use the mouse and keys this frame.
+fn follow_front(sink: &InputSink, p: &mut cac_render::cursor::Pointer) -> bool {
+    let front = title_in_front();
+    let was = IN_FRONT.swap(front, AcqRel);
+    if front && was {
+        return true;
+    }
+    // Away, and in the first frame back: nothing done in another program counts, and a button or key whose release went
+    // there is not held any more.
+    sink.clear();
+    p.release_all();
+    RIGHT_DRAG.reset();
+    LL_DX.store(0, Relaxed);
+    LL_DY.store(0, Relaxed);
+    crate::hotkeys::forget_held();
+    *EVIDENCE.lock().unwrap_or_else(|e| e.into_inner()) = None;
+    if !front {
+        if was {
+            crate::log("input: the title's window left the front; the menu waits for it");
+        }
+        confine_cursor(); // lets the cursor go
+        return false;
+    }
+    // Back: what `on_open` sets up is set up again, another mod may have taken its place on the way.
+    let _ = catch_unwind(AssertUnwindSafe(refront_window_guard));
+    let _ = catch_unwind(AssertUnwindSafe(guard_raw_target));
+    OWN_POINTER.resume();
+    HIDE_CURSOR_NEXT_MS.store(0, Relaxed);
+    CURSOR_REPORTED.store(false, Relaxed);
+    CURSOR_REPORT_T0.store(0, Relaxed);
+    // SAFETY: plain query.
+    let fg = unsafe { windows_sys::Win32::UI::WindowsAndMessaging::GetForegroundWindow() } as usize;
+    let guard = GUARD_HWND.load(Acquire);
+    crate::log(&format!(
+        "input: the title is in front again (window {fg:#x}, {})",
+        if fg == guard { "the guarded one".to_string() } else { format!("the guarded one is {guard:#x}") }
+    ));
+    true
+}
+
 /// Keeps the OS cursor inside the game window's client area while the studio is open.
 /// Re-asserted every studio frame (the game or launcher may lift it); released when the window
 /// is not in front, so alt-tabbing away never traps the cursor. `on_close` gives the game's own
@@ -754,7 +817,9 @@ unsafe extern "system" fn h_ll_mouse(code: i32, wp: usize, lp: isize) -> isize {
             ctx().is_some_and(|(focus, _)| focus.verdict(Call::RawInputMouse, now_ms()) != Verdict::Pass)
         }))
         .unwrap_or(false);
-        if open {
+        if open && !IN_FRONT.load(Relaxed) {
+            // the move belongs to the program in front
+        } else if open {
             // SAFETY: for HC_ACTION the system passes an MSLLHOOKSTRUCT in `lp`.
             let m = unsafe { &*(lp as *const MSLLHOOKSTRUCT) };
             let mut cur = POINT { x: 0, y: 0 };
@@ -940,6 +1005,10 @@ fn hide_native_cursor() {
 /// UI thread, every studio frame: whether the studio draws its own pointer because the native cursor stays hidden
 /// (GetCursorInfo: count below 0 or no shape; an unreadable state counts as hidden, a second pointer beats none).
 pub fn draw_own_pointer() -> bool {
+    if !IN_FRONT.load(Relaxed) {
+        // the cursor on screen is another program's: no reason to change ours
+        return cac_input_pure::hostside::pointer_drawn(CURSOR_FREE.load(Relaxed), OWN_POINTER.drawn());
+    }
     let native = native_cursor();
     let showing = native.is_some_and(|n| n.0);
     let before = OWN_POINTER.engaged();
@@ -965,7 +1034,7 @@ pub fn draw_own_pointer() -> bool {
 pub fn report_cursor(pos: Option<(f32, f32)>, canvas: (f32, f32), target: Option<(u32, u32)>) {
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
-    if CURSOR_REPORTED.load(Relaxed) {
+    if CURSOR_REPORTED.load(Relaxed) || !IN_FRONT.load(Relaxed) {
         return;
     }
     let now = now_ms();
@@ -1099,6 +1168,7 @@ pub fn on_open() {
     }
     HELD_AT_CLOSE.clear();
     RIGHT_DRAG.reset();
+    IN_FRONT.store(true, Release);
     CURSOR_ENSURED.store(false, Release);
     CURSOR_NUDGE.reset();
     HIDE_CURSOR_NEXT_MS.store(0, Relaxed);
@@ -1837,9 +1907,13 @@ fn cursor_client() -> Option<(i32, i32, i32, i32)> {
     (ok && w > 0 && h > 0).then_some((pt.x, pt.y, w, h))
 }
 
-pub fn drain_into_pointer(sink: &InputSink, p: &mut cac_render::cursor::Pointer) {
+/// Returns whether the title's window is in front; while it is not, nothing is taken and held keys are to be dropped.
+pub fn drain_into_pointer(sink: &InputSink, p: &mut cac_render::cursor::Pointer) -> bool {
     use cac_input_pure::{BTN_LEFT, BTN_MIDDLE, BTN_RIGHT};
     use cac_render::cursor::Button;
+    if !follow_front(sink, p) {
+        return false;
+    }
     let d = sink.drain();
     sync_native_cursor();
     // the system cursor's place in the game window when it can be read; summed deltas only as the fallback. While the
@@ -1922,6 +1996,7 @@ pub fn drain_into_pointer(sink: &InputSink, p: &mut cac_render::cursor::Pointer)
     while let Some(c) = sink.pop_char() {
         p.typed(c);
     }
+    true
 }
 
 pub fn studio_open() -> bool {

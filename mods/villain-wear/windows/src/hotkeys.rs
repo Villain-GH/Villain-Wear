@@ -71,6 +71,11 @@ pub fn on_key(vk: u16, down: bool) {
     }
 }
 
+/// The title's window is not in front: the compare key's release went to another program.
+pub fn forget_held() {
+    COMPARE.store(false, Relaxed);
+}
+
 pub fn take_pending_actions() -> u32 {
     PENDING.swap(0, Relaxed)
 }

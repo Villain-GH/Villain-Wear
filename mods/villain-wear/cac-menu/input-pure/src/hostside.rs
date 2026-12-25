@@ -238,6 +238,11 @@ impl OwnPointer {
         !drawn
     }
 
+    /// The title's window came back to the front: a change timed before it left starts over.
+    pub fn resume(&self) {
+        self.since.store(u64::MAX, Relaxed);
+    }
+
     /// Whether our pointer is drawn now (the native cursor stays hidden).
     pub fn drawn(&self) -> bool {
         self.drawn.load(Relaxed)
@@ -389,6 +394,15 @@ mod tests {
         assert!(!p.update(800, false), "a new hidden run starts from zero");
         assert!(p.update(1050, false));
         assert_eq!(p.engaged(), 2);
+    }
+
+    #[test]
+    fn a_hidden_run_from_before_the_window_left_does_not_count_after_it_returns() {
+        let p = OwnPointer::new();
+        assert!(!p.update(0, false), "hidden just as the player leaves");
+        p.resume();
+        assert!(!p.update(60_000, false), "hidden in the first frame back: not yet");
+        assert!(p.update(60_250, false));
     }
 
     #[test]

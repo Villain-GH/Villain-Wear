@@ -1048,7 +1048,12 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
         was_open = true;
         #[cfg(not(target_os = "linux"))]
         hooks::block_title_if_open();
-        hooks::drain_into_pointer(&SINK, presenter.pointer_mut());
+        if !hooks::drain_into_pointer(&SINK, presenter.pointer_mut()) {
+            // another program is in front: a key held on the way there is released there
+            cam_keys.clear();
+            arrows_held = [false; 4];
+            mouse_hold.clear();
+        }
         // the native cursor is the pointer; while it stays hidden (Windows launchers) the studio draws its own
         presenter.app_mut().system_cursor = !hooks::draw_own_pointer();
         {
