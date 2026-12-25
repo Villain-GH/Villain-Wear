@@ -4,6 +4,8 @@
 
 <h3 align="center">A Create-A-Character studio you can open anywhere in the game.<br>Clothing, hair, face, body, makeup, tattoos and fursuits on a live preview, native on Windows and Linux.</h3>
 
+<p align="center"><b>English</b> | <a href="README.tr.md">Türkçe</a></p>
+
 <p align="center">
   <a href="https://github.com/Villain-GH/Villain-Wear/releases/latest"><img src="https://img.shields.io/github/v/release/Villain-GH/Villain-Wear?style=for-the-badge&label=latest&color=b91c1c" alt="Latest release"></a>
   <a href="https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.3"><img src="https://img.shields.io/badge/stable-v0.2.3-2f855a?style=for-the-badge" alt="Stable release v0.2.3"></a>
