@@ -127,12 +127,14 @@ impl TexState {
 
 // ----------------------------------------------------------------------------------------------- ABI probes
 
+/// Whether the routine at `rva`, which we only call and never patch, starts with `want` or with another loader's jump
+/// (`hook::call_site_ok`): a host that puts its own lock there still takes the title's lock.
 pub(crate) fn sig(base: usize, rva: usize, want: &[u8]) -> bool {
     let mut buf = [0u8; 32];
     if want.len() > buf.len() {
         return false;
     }
-    mem::bytes(base + rva, &mut buf[..want.len()]) && &buf[..want.len()] == want
+    mem::bytes(base + rva, &mut buf[..want.len()]) && crate::hook::call_site_ok(&buf[..want.len()], want)
 }
 
 pub(crate) fn find_locked_ok(base: usize) -> bool {
@@ -157,7 +159,7 @@ pub(crate) fn check_abi(base: usize) -> bool {
     let pool_ok = sig(base, RVA_LOAD, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x48, 0x81, 0xec, 0x88])
         && sig(base, RVA_FIND, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x55, 0x41, 0x54, 0x56, 0x57, 0x55, 0x53, 0x80, 0x3d, 0x45, 0x74])
         && sig(base, RVA_LOCK_FN, &[0x41, 0x57, 0x41, 0x56, 0x56, 0x57, 0x55, 0x53, 0x48, 0x83, 0xec, 0x28, 0x8b, 0x69, 0x1c, 0x48])
-        && sig(base, RVA_UNLOCK_FN, &[0x48, 0x8b, 0x01, 0xff, 0x49, 0x10, 0x75, 0x2a]);
+        && sig(base, RVA_UNLOCK_FN, &[0x48, 0x8b, 0x01, 0xff, 0x49, 0x10, 0x75, 0x2a, 0x49, 0xb8, 0x00, 0x00, 0x00, 0x00, 0xff, 0xff]);
     let tex_ok = sig(base, RVA_ADDREF, &[0x41, 0x57, 0x41, 0x56, 0x41, 0x54, 0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x28, 0x48, 0x89, 0xcb])
         && sig(base, RVA_RELEASE, &[0x56, 0x57, 0x53, 0x48, 0x83, 0xec, 0x20, 0x48, 0x89, 0xcf, 0x48, 0x8d, 0x0d])
         && find_locked_ok(base)
@@ -172,6 +174,24 @@ pub(crate) fn check_abi(base: usize) -> bool {
             "native_engine: ABI parts pool={pool_ok} tex={tex_ok} bind={bind_ok} setter={setter_ok} renderer={renderer_ok} (renderer entry {})",
             entry.iter().map(|b| format!("{b:02x}")).collect::<String>()
         ));
+        // enough to tell from a player's log which routine the host changed
+        for (name, rva) in [
+            ("load", RVA_LOAD),
+            ("find", RVA_FIND),
+            ("lock", RVA_LOCK_FN),
+            ("unlock", RVA_UNLOCK_FN),
+            ("addref", RVA_ADDREF),
+            ("release", RVA_RELEASE),
+            ("find_locked", RVA_FIND_LOCKED),
+            ("check", RVA_CHECK),
+            ("bind", RVA_BIND),
+            ("move", RVA_MOVE),
+            ("setter", RVA_SETTER),
+        ] {
+            let mut b = [0u8; 24];
+            let hex = if mem::bytes(base + rva, &mut b) { b.iter().map(|b| format!("{b:02x}")).collect() } else { "unreadable".to_string() };
+            crate::log(&format!("native_engine: code {name} +{rva:#x} {hex}"));
+        }
     }
     pool_ok && tex_ok && bind_ok && setter_ok && renderer_ok
 }

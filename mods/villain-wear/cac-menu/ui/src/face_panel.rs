@@ -210,7 +210,12 @@ impl FacePanel {
     fn eye_state() -> (Option<[u8; 3]>, Result<&'static str, &'static str>) {
         let g = ey::lock();
         let ok = if !g.enabled {
-            Err("Eye colour needs texture_override = on in villain-wear-render.txt.")
+            // on Windows the setting has no part in it: eye colour is off only where the title's code was not recognised
+            Err(if cfg!(windows) {
+                "Eye colour does not work with this launcher version yet."
+            } else {
+                "Eye colour needs texture_override = on in villain-wear-render.txt."
+            })
         } else {
             g.character.ok_or("Pick a character in the Model tab to change their eye colour.")
         };
