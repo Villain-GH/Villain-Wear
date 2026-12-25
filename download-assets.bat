@@ -2,7 +2,7 @@
 setlocal enabledelayedexpansion
 echo === Villain Wear Optional HD Card Thumbnails Downloader (Windows) ===
 echo Downloads and verifies villain-wear-captures-cutout (cards.pack plus any cards.N.pack parts, SFW card thumbnails).
-echo All catalogs, wear styles, and local mesh fitting are built into Villain Wear — this pack is 100%% optional.
+echo All catalogs, wear styles, and local mesh fitting are built into Villain Wear. This pack is 100%% optional.
 echo Source: https://github.com/Villain-GH/villain-wear-assets
 echo.
 
