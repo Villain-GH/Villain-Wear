@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/Villain-GH/Villain-Wear/releases/latest"><img src="https://img.shields.io/github/v/release/Villain-GH/Villain-Wear?style=for-the-badge&label=latest&color=b91c1c" alt="Latest release"></a>
-  <a href="https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.3"><img src="https://img.shields.io/badge/stable-v0.2.3-2f855a?style=for-the-badge" alt="Stable release v0.2.3"></a>
+  <a href="https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.4"><img src="https://img.shields.io/badge/stable-v0.2.4-2f855a?style=for-the-badge" alt="Stable release v0.2.4"></a>
   <a href="https://github.com/Villain-GH/Villain-Wear/releases"><img src="https://img.shields.io/github/downloads/Villain-GH/Villain-Wear/total?style=for-the-badge&label=downloads&color=2f855a" alt="Downloads"></a>
   <a href="https://github.com/Villain-GH/Villain-Wear/stargazers"><img src="https://img.shields.io/github/stars/Villain-GH/Villain-Wear?style=for-the-badge&color=ffd678" alt="Stars"></a>
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0--or--later-8a5cff?style=for-the-badge" alt="License: GPL-3.0-or-later"></a>
@@ -43,7 +43,7 @@ Try everything on a live preview, then press **Wear** to put the look on.
 |---|---|
 | **Characters** | Edit Lucia or Jason, wear another character's look, or play as someone else. Random looks, undo and redo, and export and import between installs. |
 | **Clothing** | The game's clothes as cards, with every colour and pattern that shows on your body. Dye each piece, adjust its fit, wear NPC outfits and save your own. |
-| **Face and body** | Body sliders with presets for any character, 34 face controls, skin tones and custom eye colours. |
+| **Face and body** | Body sliders with presets for any character, bounce sliders, 34 face controls, skin tones and custom eye colours. |
 | **Hair, makeup and nails** | Hairstyles and facial hair with a colour wheel, 103 full-face makeup looks, lipstick, eyeshadow, brows, lashes and nails. |
 | **Accessories and tattoos** | Hats, masks, glasses, jewellery, bags, gloves, grillz, and tattoos by body zone. |
 | **Fursuits** | Fox, Cat, Wolf and German Shepherd, as full sets or single pieces, fitted to Lucia and Jason, with fur colour wheels. |
@@ -65,7 +65,7 @@ Try everything on a live preview, then press **Wear** to put the look on.
 
 ## Download
 
-**[Latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)** or **[stable release](https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.3)** (v0.2.3)
+**[Latest release](https://github.com/Villain-GH/Villain-Wear/releases/latest)** or **[stable release](https://github.com/Villain-GH/Villain-Wear/releases/tag/v0.2.4)** (v0.2.4)
 
 | System | File |
 |---|---|
@@ -123,7 +123,7 @@ On Linux, `F5` can be changed in the mod settings of the **Pause** menu.
 **Animation wheel (optional):** set `anim_wheel_mode = standalone` in `villain-wear-render.txt`, then hold `LB` and press `D-pad Up`.
 
 ## NSFWear add-on
-Optional adult content, as a separate mod: **[latest NSFWear release](https://github.com/Villain-GH/NSFWear/releases/latest)**. Without it, Villain Wear stays SFW.
+Optional adult content, as a separate mod: **[latest NSFWear release](https://github.com/Villain-GH/NSFWear/releases/latest)**. Its content is off until you turn it on in **Settings > NSFW content**. Without it, Villain Wear stays SFW.
 
 ## Troubleshooting
 > [!TIP]
