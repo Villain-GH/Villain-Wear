@@ -41,10 +41,15 @@ pub fn import_slot(base: usize, dll: &str, name: &str) -> Option<usize> {
     }
 }
 
-/// The host exe's base address.
+/// The base address of the module that draws and reads the input: the host exe, or the engine's library when the exe is
+/// the title itself.
 pub fn host_base() -> usize {
-    // SAFETY: a null module name asks for the calling process's exe.
-    unsafe { GetModuleHandleW(std::ptr::null()) as usize }
+    let engine: Vec<u16> = "hustler_game.dll\0".encode_utf16().collect();
+    // SAFETY: a NUL-terminated name; a null one asks for the calling process's exe.
+    unsafe {
+        let library = GetModuleHandleW(engine.as_ptr());
+        (if library.is_null() { GetModuleHandleW(std::ptr::null()) } else { library }) as usize
+    }
 }
 
 /// Points the host's import of `dll!name` at `ours` and returns what it pointed at before (the function to

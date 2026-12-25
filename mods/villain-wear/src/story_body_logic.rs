@@ -289,6 +289,12 @@ pub fn is_whole(worn: &[(u32, u32)]) -> bool {
     find_half(&items, Place::Upper, &slot).is_some() && find_half(&items, Place::Lower, &slot).is_some()
 }
 
+/// Whether an outfit has a body to show: a torso and legs, anybody's, or a body made another way.
+pub fn shows_body(items: &[u32], slot: &dyn Fn(u32) -> Option<u32>) -> bool {
+    (find_half(items, Place::Upper, slot).is_some() && find_half(items, Place::Lower, slot).is_some())
+        || items.iter().any(|&i| slot(i).is_some_and(|s| OTHER_BODY_SLOTS.contains(&s)))
+}
+
 fn identity_piece(parts: &[Part], item: u32) -> bool {
     parts.iter().any(|p| p.item == item && p.place != Place::Hair && p.place != Place::Colour)
 }
@@ -464,6 +470,29 @@ mod tests {
         table(who).unwrap().iter().filter(|p| !skip.contains(&p.place)).map(|p| (p.item, p.variant)).collect()
     }
     const ANATOMY: [Place; 4] = [Place::Face, Place::Head, Place::Upper, Place::Lower];
+
+    /// A player as Mandy: an outfit from the wardrobe with her body in it held 25 of her look's 39 pieces, since most of
+    /// the others are that look's clothes, and was taken for one without a body.
+    #[test]
+    fn an_outfit_with_other_clothes_still_shows_its_body() {
+        const HEAD: u32 = 0xda41_b1ae;
+        const TORSO: u32 = 0x806b_7d17;
+        const LEGS: u32 = 0x2d33_8191;
+        const CLOTHES: [u32; 4] = [0x6df7_6a12, 0x92d3_d2bd, 0xe675_6d72, 0x4110_2f7b];
+        let none = |_: u32| None;
+        let with = |body: &[u32]| [body, &CLOTHES].concat();
+        assert!(shows_body(&with(&[HEAD, TORSO, LEGS]), &none));
+        assert!(!shows_body(&with(&[HEAD]), &none), "floating clothes");
+        assert!(!shows_body(&with(&[HEAD, TORSO]), &none));
+        assert!(!shows_body(&with(&[HEAD, LEGS]), &none));
+        // a body nobody has listed, by its slots
+        assert!(shows_body(&with(&[0xA1, 0xA2]), &|i| match i {
+            0xA1 => Some(TORSO_SLOT),
+            0xA2 => Some(LEGS_SLOT),
+            _ => None,
+        }));
+        assert!(shows_body(&with(&[0xA3]), &|i| (i == 0xA3).then_some(OTHER_BODY_SLOTS[0])), "one piece for all of it");
+    }
 
     #[test]
     fn half_a_body_gets_its_other_half() {

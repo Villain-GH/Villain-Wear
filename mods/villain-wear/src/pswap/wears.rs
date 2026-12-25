@@ -1024,7 +1024,12 @@ impl Lead {
                         }
                     }
                 }
-                let bodiless = pieces.is_some() && of > 0 && !hers && !owners && held * 3 < of * 2;
+                // The count includes the worn look's clothes, so an outfit of quite other clothes falls short of it with
+                // the whole body in it: a torso and legs settle it.
+                let bodiless = of > 0 && !hers && !owners && held * 3 < of * 2 && pieces.as_ref().is_some_and(|p| {
+                    let items: Vec<u32> = p.iter().map(|p| p.0).collect();
+                    !crate::story_body_logic::shows_body(&items, &|i| cat_of(BASE.load(Relaxed), i))
+                });
                 // Lucia's own body never takes the place of the character picked, with the wardrobe on ON either
                 if owners || (!hers && !bodiless) {
                     return None;

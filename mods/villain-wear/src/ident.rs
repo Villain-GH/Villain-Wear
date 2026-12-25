@@ -8,6 +8,8 @@
 pub const GAME_MACHINE: u16 = 0x8664;
 pub const GAME_TIMESTAMP: u32 = 0x6AF7_83D4;
 pub const GAME_SIZE_OF_IMAGE: u32 = 0x0B06_D000;
+/// The most an engine's own sections may add to it.
+const MAX_ADDED: u32 = 0x0100_0000;
 
 /// The frame body's first bytes: `sub rsp, 0x28` (Villain Wear's frame hook is the call at `FRAME_SITE` inside it).
 pub const FRAME_BODY: usize = 0x00b0_bed0;
@@ -67,7 +69,17 @@ pub fn header_matches(h: &[u8]) -> bool {
     }
     let u16_at = |o: usize| u16::from_le_bytes([h[o], h[o + 1]]);
     let u32_at = |o: usize| u32::from_le_bytes([h[o], h[o + 1], h[o + 2], h[o + 3]]);
-    u16_at(pe + 4) == GAME_MACHINE && u32_at(pe + 8) == GAME_TIMESTAMP && u32_at(pe + 24 + 56) == GAME_SIZE_OF_IMAGE
+    // An engine that starts the title as a PC program adds sections of its own behind the title's, which stay as they are.
+    let size = u32_at(pe + 24 + 56);
+    let ours = size == GAME_SIZE_OF_IMAGE || (GAME_SIZE_OF_IMAGE..GAME_SIZE_OF_IMAGE + MAX_ADDED).contains(&size) && has_section(h, pe, b".pcdata\0");
+    u16_at(pe + 4) == GAME_MACHINE && u32_at(pe + 8) == GAME_TIMESTAMP && ours
+}
+
+/// Whether the section table (as much of it as `h` holds) names `name`.
+fn has_section(h: &[u8], pe: usize, name: &[u8; 8]) -> bool {
+    let table = pe + 24 + usize::from(u16::from_le_bytes([h[pe + 20], h[pe + 21]]));
+    let count = usize::from(u16::from_le_bytes([h[pe + 6], h[pe + 7]]));
+    (0..count).filter_map(|i| h.get(table + 40 * i..table + 40 * i + 8)).any(|n| n == name)
 }
 
 /// Checks every signature and call site of `group` (None: all) through `read(rva, buffer) -> readable`. `Err` names
@@ -105,4 +117,34 @@ pub fn verify_code(read: &mut dyn FnMut(usize, &mut [u8]) -> bool) -> Result<(),
 /// game is not there; the look installer checks them itself and refuses.
 pub fn verify_image(read: &mut dyn FnMut(usize, &mut [u8]) -> bool) -> Result<(), String> {
     verify_group(Some(Group::Frame), read)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The title's header with `size` as its size of image and one more section named `added`.
+    fn header(size: u32, added: &[u8; 8]) -> Vec<u8> {
+        let mut h = vec![0u8; 0x400];
+        let pe = 0x78;
+        h[..2].copy_from_slice(b"MZ");
+        h[0x3c] = pe as u8;
+        h[pe..pe + 4].copy_from_slice(b"PE\0\0");
+        h[pe + 4..pe + 6].copy_from_slice(&GAME_MACHINE.to_le_bytes());
+        h[pe + 6] = 11;
+        h[pe + 8..pe + 12].copy_from_slice(&GAME_TIMESTAMP.to_le_bytes());
+        h[pe + 20] = 0xf0;
+        h[pe + 80..pe + 84].copy_from_slice(&size.to_le_bytes());
+        h[0x180 + 40 * 10..0x188 + 40 * 10].copy_from_slice(added);
+        h
+    }
+
+    #[test]
+    fn the_title_is_known_as_it_is_and_with_an_engines_sections_behind_it() {
+        assert!(header_matches(&header(GAME_SIZE_OF_IMAGE, b".reloc\0\0")));
+        assert!(header_matches(&header(GAME_SIZE_OF_IMAGE + 0x6000, b".pcdata\0")));
+        assert!(!header_matches(&header(GAME_SIZE_OF_IMAGE + 0x6000, b".other\0\0")));
+        assert!(!header_matches(&header(GAME_SIZE_OF_IMAGE + MAX_ADDED, b".pcdata\0")));
+        assert!(!header_matches(&header(GAME_SIZE_OF_IMAGE - 0x1000, b".pcdata\0")));
+    }
 }
