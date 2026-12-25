@@ -480,6 +480,10 @@ mod tests {
     fn shipped_catalog_parses() {
         let c = Catalog::from_tsv(include_str!("../../../data/catalog-wear.tsv")).expect("catalog-wear.tsv parses");
         assert!(c.len() > 13_000);
+        // each body has its own copy of a piercing: Lucia's helix hoops do not fit Jason
+        for (id, g) in [(0x3f90_0803, Gender::Female), (0xcb61_5d5f, Gender::Female), (0xf10f_3f43, Gender::Female), (0x01c2_6b79, Gender::Male)] {
+            assert_eq!(c.get(id).unwrap().gender, g, "{id:08x}");
+        }
     }
 
     const SAMPLE: &str = "# sample\n\
