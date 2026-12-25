@@ -81,8 +81,8 @@ fn menyoo_numbered_names_merge_only_on_game_mesh_evidence() {
     // the two numbered Bobs share one game mesh: one card (owner, 2026-12-10: "group them by exact meshes")
     let ms = build(&catalog(true));
     assert_eq!(card(&ms, 8).items, vec![8, 9]);
-    // a card of numbered names only: noun and a running number; each label keeps its own number
-    assert_eq!(card(&ms, 8).name, "Bob Hairstyle 1");
+    // a card of numbered names only: its noun, as no other card has it; each label keeps its own number
+    assert_eq!(card(&ms, 8).name, "Bob Hairstyle");
     assert_eq!(card(&ms, 8).variants, vec!["#01".to_string(), "#02".to_string()]);
     // without the table they stay two cards (no game-mesh evidence)
     let ms = build(&catalog(false));
@@ -481,7 +481,7 @@ fn shoes_with_same_exact_mesh_merge_across_clothing_cut_suffixes() {
     let stilettos = card(&ms, 0xc);
     assert_eq!(stilettos.items.len(), 3);
     assert!(stilettos.items.contains(&0xd) && stilettos.items.contains(&0xe));
-    assert_eq!(stilettos.name, "Shoes 1");
+    assert_eq!(stilettos.name, "Shoes", "the only card of that name: no number");
     assert!(stilettos.variants.iter().any(|v| v == "Purple"));
     assert!(stilettos.variants.iter().any(|v| v == "Black 69"));
     assert!(stilettos.variants.iter().any(|v| v == "#31"));
