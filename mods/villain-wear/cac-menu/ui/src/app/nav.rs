@@ -554,8 +554,8 @@ impl App {
                 self.backend.controls_mut().set_wardrobe(m);
                 let text = match m {
                     WardrobeMode::Off => "Wardrobe: always the chosen look".to_string(),
-                    WardrobeMode::Auto => format!("Wardrobe: the game's wardrobe wins unless the look has {}'s own body", self.who().0),
-                    WardrobeMode::On => "Wardrobe: the game's wardrobe, barber and shops always win".to_string(),
+                    WardrobeMode::Auto => "Wardrobe: the chosen look, until the game changes it".to_string(),
+                    WardrobeMode::On => "Wardrobe: the game's clothes always win".to_string(),
                 };
                 self.note(&text, Tone::Good);
             }

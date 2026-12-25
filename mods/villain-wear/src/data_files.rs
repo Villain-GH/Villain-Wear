@@ -137,6 +137,7 @@ pub(crate) fn builtin_data(name: &str) -> Option<&'static str> {
         "catalog-models.tsv" => Some(include_str!("../data/catalog-models.tsv")),
         "catalog-basemesh.tsv" => Some(include_str!("../data/catalog-basemesh.tsv")),
         "catalog-tattoo-zones.tsv" => Some(include_str!("../data/catalog-tattoo-zones.tsv")),
+        "catalog-tattoo-covers.tsv" => Some(include_str!("../data/catalog-tattoo-covers.tsv")),
         "catalog-owner-names.tsv" => Some(include_str!("../data/catalog-owner-names.tsv")),
         "catalog-people.tsv" => Some(include_str!("../data/catalog-people.tsv")),
         "catalog-people-models.tsv" => Some(include_str!("../data/catalog-people-models.tsv")),
@@ -432,6 +433,9 @@ pub(crate) fn load_catalog() -> Catalog {
     }
     if let Some(text) = read_data_or_builtin("catalog-tattoo-zones.tsv", MAX_CATALOG_BYTES) {
         let _ = all.set_tattoo_zones(&text);
+    }
+    if let Some(text) = read_data_or_builtin("catalog-tattoo-covers.tsv", MAX_CATALOG_BYTES) {
+        let _ = all.set_tattoo_covers(&text);
     }
     if let Some(text) = read_data_or_builtin("catalog-owner-names.tsv", MAX_CATALOG_BYTES) {
         let _ = all.set_owner_names(&text);

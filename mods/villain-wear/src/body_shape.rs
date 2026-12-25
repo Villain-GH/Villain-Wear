@@ -6,7 +6,8 @@
 //! SET_FLOAT_PARAM onto the ped's shape store, whole-body size is two spare float slots in the ped's entity matrices.
 //! No bone is touched.
 //!
-//! Where the writes go: the preview copy (`preview_copy::COPY_PED`) and never the played character; with no copy
+//! Where the menu's writes go: the preview copy (`preview_copy::COPY_PED`) and never the played character (a worn body
+//! goes on both leads from the file: `apply_saved_to_player`, `hold_other_leads`); with no copy
 //! nothing is written (`body_refused why=not_copy`) and the per-ped state is dropped. The choices are per character (model key), kept
 //! in `cac_body_pure::shared` (the UI edits them there) and saved beside the DLL, one file per model.
 //!
@@ -544,6 +545,13 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
             let mut hold = bp::Hold::new();
             hold.seed_let_go(&model_let_go_ids(model));
             let new_choice = g.as_ref().is_none_or(|p| p.model != model || p.saved_gen != saved_gen);
+            // control went to another ped: what we changed on each stays known with its own value
+            let (mut base_dofs, mut prev_written) = (base_dofs, prev_written);
+            if let Some(old) = g.as_ref().filter(|p| p.ped != player) {
+                let own = old.base.iter().filter(|(id, _)| old.written_ids.contains(id)).copied().collect();
+                other_left(old.ped, old.model, own);
+            }
+            adopt_own(&mut base_dofs, &mut prev_written, &other_taken(player, model));
             *g = Some(PlayerSt {
                 ped: player,
                 model,
@@ -702,6 +710,147 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
     }
 }
 
+/// A lead who is not played now. A dress by the title or another mod sets their body controls back, so their saved
+/// body is held on them too.
+struct OtherLead {
+    ped: usize,
+    model: u64,
+    /// The controls we changed, with the value each had before.
+    own: Vec<(u32, f32)>,
+    hold: bp::Hold,
+    dresses: u64,
+    report_at: Option<u64>,
+}
+
+#[derive(Default)]
+struct Others {
+    peds: Vec<OtherLead>,
+    /// The saved bodies, read again when `saved_gen` moves.
+    files: Vec<(u64, bp::Overrides)>,
+    saved_gen: u64,
+    scan_at: u64,
+    in_cutscene: bool,
+}
+static OTHERS: LazyLock<Mutex<Others>> = LazyLock::new(Mutex::default);
+static OTHER_DRESSES: AtomicU64 = AtomicU64::new(0);
+
+/// Any thread: the title is about to dress a lead who is not played.
+pub(crate) fn other_lead_dressed() {
+    OTHER_DRESSES.fetch_add(1, Relaxed);
+}
+
+fn other_left(ped: usize, model: u64, own: Vec<(u32, f32)>) {
+    if model != cac_core::LUCIA_KEY && model != cac_core::JASON_KEY {
+        return;
+    }
+    let mut o = OTHERS.lock().unwrap_or_else(|e| e.into_inner());
+    o.peds.retain(|p| p.ped != ped);
+    o.peds.push(OtherLead { ped, model, own, hold: bp::Hold::new(), dresses: OTHER_DRESSES.load(Relaxed), report_at: None });
+}
+
+fn other_taken(ped: usize, model: u64) -> Vec<(u32, f32)> {
+    let mut o = OTHERS.lock().unwrap_or_else(|e| e.into_inner());
+    let at = o.peds.iter().position(|p| p.ped == ped);
+    at.map(|i| o.peds.swap_remove(i)).filter(|p| p.model == model).map(|p| p.own).unwrap_or_default()
+}
+
+/// `own`: values from before our first write; a value read from the ped since then may be ours.
+fn adopt_own(base: &mut Vec<(u32, f32)>, written: &mut Vec<u32>, own: &[(u32, f32)]) {
+    for &(id, v) in own {
+        base.retain(|(i, _)| *i != id);
+        base.push((id, v));
+        if !written.contains(&id) {
+            written.push(id);
+        }
+    }
+}
+
+/// Script thread: the saved body controls of the leads who are not played. The whole-body size is left alone, a dress
+/// does not touch it.
+fn hold_other_leads(base: usize, player: usize, open: bool, now: u64) {
+    if !open || player < 0x10000 {
+        return;
+    }
+    let Some(played) = model_of(player) else { return };
+    let mut guard = OTHERS.lock().unwrap_or_else(|e| e.into_inner());
+    let o = &mut *guard;
+    let saved_gen = SAVED_GEN.load(Relaxed);
+    if o.saved_gen != saved_gen {
+        o.saved_gen = saved_gen;
+        o.files = [cac_core::LUCIA_KEY, cac_core::JASON_KEY].map(|m| (m, load_file(m).ov)).into();
+        for p in &mut o.peds {
+            p.hold.reset_all();
+        }
+    }
+    let in_cutscene = crate::vise_link::cutscene_playing();
+    if o.in_cutscene != in_cutscene {
+        o.in_cutscene = in_cutscene;
+        for p in &mut o.peds {
+            p.hold.reset_all();
+        }
+    }
+    let dresses = OTHER_DRESSES.load(Relaxed);
+    if now >= o.scan_at {
+        o.scan_at = now + if in_cutscene { 250 } else { 1000 };
+        let live: Vec<(usize, u64)> = o
+            .files
+            .iter()
+            .filter(|(m, _)| *m != played)
+            .flat_map(|(m, _)| crate::preview_copy::peds_of_model(base, *m).into_iter().map(|p| (p, *m)))
+            .filter(|&(p, _)| p >= 0x10000 && p != player && !crate::preview_copy::is_our_ped(p))
+            .collect();
+        o.peds.retain(|p| p.ped == player || live.contains(&(p.ped, p.model)));
+        for (ped, model) in live {
+            if !o.peds.iter().any(|p| p.ped == ped) {
+                o.peds.push(OtherLead { ped, model, own: Vec::new(), hold: bp::Hold::new(), dresses, report_at: None });
+            }
+        }
+    }
+    for p in &mut o.peds {
+        if p.ped == player || p.model == played || model_of(p.ped) != Some(p.model) {
+            continue;
+        }
+        let Some((_, ov)) = o.files.iter().find(|(m, _)| *m == p.model) else { continue };
+        if ov.ctl.is_empty() && p.own.is_empty() {
+            continue;
+        }
+        if p.dresses != dresses {
+            p.dresses = dresses;
+            p.hold.reset_all();
+            p.report_at = Some(now + REPORT_MS);
+        }
+        // read on every pass: a dress can give the ped another store
+        let Some(store) = store_of(base, p.ped) else { continue };
+        let Some(slots) = scan_slots(store) else { continue };
+        let value = |id: u32| slots.iter().find(|(i, _)| *i == id).and_then(|&(_, s)| read_dof(store, s));
+        if p.report_at.is_some_and(|t| now >= t) {
+            p.report_at = None;
+            let shown = ov.ctl.iter().filter(|&&(id, want)| value(id).is_some_and(|cur| (cur - want).abs() <= bp::EPS)).count();
+            crate::log(&format!("body: model {:#x}: {shown} of {} sliders show on the other lead after a dress", p.model, ov.ctl.len()));
+        }
+        // sliders taken back by a Wear since
+        p.own.retain(|&(id, v)| ov.get(id).is_some() || value(id).is_none() || !set_param(base, store, id, v));
+        let worn = worn_now(p.model);
+        for &(id, want) in &ov.ctl {
+            let Some(cur) = value(id) else { continue };
+            let decision = if in_cutscene {
+                p.hold.decide_mode(id, cur, want, now, false, true)
+            } else {
+                held_decision(&mut p.hold, worn, id, cur, want, now)
+            };
+            match decision {
+                bp::Decision::Write => {
+                    if set_param(base, store, id, want) && !p.own.iter().any(|(i, _)| *i == id) {
+                        p.own.push((id, cur));
+                    }
+                }
+                bp::Decision::LetGo => note_with("other_let_go", || format!("ped={:#x} id={id:#010x}", p.ped)),
+                bp::Decision::InSync | bp::Decision::Skip => {}
+            }
+        }
+    }
+}
+
 /// The own values of the controls we changed on the played character, when they are `model`.
 fn player_own_of_written(model: u64) -> Vec<(u32, f32)> {
     let Ok(g) = PLAYER_ST.try_lock() else { return Vec::new() };
@@ -846,6 +995,7 @@ pub fn tick() {
     let copy = crate::preview_copy::COPY_PED.load(Acquire);
     let player = rd(base + RVA_PLAYER_PED).unwrap_or(0);
     apply_saved_to_player(base, player, copy, player_open, now);
+    hold_other_leads(base, player, player_open, now);
     let target = match bp::target(copy, player) {
         Ok(t) => t,
         Err(why) => {
@@ -1347,6 +1497,19 @@ mod tests {
         let mut own = vec![(1, 0.2)];
         add_own(&mut own, [(1, 0.9), (2, 0.4), (3, 1.5)].into_iter(), &[3]);
         assert_eq!(own, vec![(1, 0.2), (2, 0.4)]);
+    }
+
+    /// Control goes from a lead to the other and back: their own values come back with them, not the sliders' values.
+    #[test]
+    fn a_leads_own_body_is_kept_while_the_other_is_played() {
+        other_left(0x5_0000, cac_core::LUCIA_KEY, vec![(1, 0.2)]);
+        assert!(other_taken(0x6_0000, cac_core::LUCIA_KEY).is_empty());
+        let (mut base, mut written) = (vec![(1, 0.8), (2, 0.4)], Vec::new());
+        adopt_own(&mut base, &mut written, &other_taken(0x5_0000, cac_core::LUCIA_KEY));
+        assert_eq!((base, written), (vec![(2, 0.4), (1, 0.2)], vec![1]));
+        // the address now holds someone else
+        other_left(0x5_0000, cac_core::LUCIA_KEY, vec![(1, 0.2)]);
+        assert!(other_taken(0x5_0000, cac_core::JASON_KEY).is_empty());
     }
 
     #[test]

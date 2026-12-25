@@ -545,8 +545,8 @@ pub fn build<'a>(catalog: &'a Catalog) -> Vec<Model> {
         }
     }
     // Menyoo numbered names are placeholders ("Black Boots #16"): inside a card their label is the colour word and
-    // number ("Black 16"); a card of numbered names only is called by its noun and a running number per category
-    // ("Boots 3"), so the grid reads like the wardrobe instead of a list of ids
+    // number ("Black 16"); a card of numbered names only is called by its noun, with a running number per category when
+    // several cards have it ("Work Boots 3"), so the grid reads like the wardrobe instead of a list of ids
     let mut unnumbered: FastMap<u32, String> = FastMap::default();
     for (m, ns) in out.iter_mut().zip(&names) {
         // the noun the card is known by: its first numbered name's, unless it has a real name
@@ -569,10 +569,13 @@ pub fn build<'a>(catalog: &'a Catalog) -> Vec<Model> {
                 }
             }
         }
-        // a single numbered piece keeps its own name and number (nothing to group, and the number stays findable)
+        // a single numbered piece is called by its noun too, its colour on the line below (the number stays findable)
         if ns.len() == 1 {
-            if split_numbered_ref(&ns[0]).is_some() {
-                m.variants[0] = String::new();
+            // a cosmetic is its colour and number: it keeps both in its name
+            let cosmetic = m.category == "Hair Color" || area_of(&m.category) == Area::Makeup;
+            if let Some((colour, noun, _)) = split_numbered_ref(&ns[0]).filter(|_| !cosmetic) {
+                m.variants[0] = colour.to_string();
+                unnumbered.insert(m.items[0], noun.to_string());
             }
             continue;
         }
@@ -623,11 +626,17 @@ pub fn build<'a>(catalog: &'a Catalog) -> Vec<Model> {
     order.sort_by_key(|&i| keys[i]);
     let mut slots: Vec<Option<Model>> = out.into_iter().map(Some).collect();
     let mut out: Vec<Model> = order.into_iter().map(|i| slots[i].take().unwrap()).collect();
-    // numbered-only cards are named in grid order: noun and a running number per category and body
-    let mut running: FastMap<(String, String, u8), usize> = FastMap::default();
-    for m in &mut out {
-        if let Some(noun) = m.items.iter().find_map(|id| unnumbered.get(id)) {
-            let k = running.entry((m.category.clone(), noun.clone(), gender_key(m.gender))).or_insert(0);
+    // numbered-only cards are named in grid order: the noun, and a running number per category and body when another
+    // card there has that name
+    let mut running: FastMap<(String, String, u8), (usize, usize)> = FastMap::default();
+    let nouns: Vec<Option<&String>> = out.iter().map(|m| m.items.iter().find_map(|id| unnumbered.get(id))).collect();
+    for (m, noun) in out.iter().zip(&nouns) {
+        running.entry((m.category.clone(), noun.unwrap_or(&m.name).to_lowercase(), gender_key(m.gender))).or_default().0 += 1;
+    }
+    for (m, noun) in out.iter_mut().zip(nouns) {
+        let Some(noun) = noun else { continue };
+        m.name = noun.clone();
+        if let Some((_, k)) = running.get_mut(&(m.category.clone(), noun.to_lowercase(), gender_key(m.gender))).filter(|r| r.0 > 1) {
             *k += 1;
             m.name = format!("{noun} {k}");
         }
@@ -1328,6 +1337,22 @@ mod tests {
         assert!(rose.hay.iter().all(|h| h.contains("whole chest")));
         assert!(ms.iter().find(|m| m.name == "Skull").unwrap().group.is_none(), "an unnamed place is not a group");
         assert!(ms.iter().find(|m| m.name == "Star").unwrap().group.is_none());
+    }
+
+    #[test]
+    fn numbered_pieces_are_named_by_their_garment() {
+        let c = Catalog::from_tsv(
+            "00000001\tM\tHats & Caps\tBlue Cap #99\n00000002\tM\tHats & Caps\tRed Cap #12\n00000003\tF\tHats & Caps\tBlue Cap #99\n\
+             00000004\tM\tShoes\tWork Boots #07\n00000005\tM\tHats & Caps\tFedora\n00000006\tM\tHats & Caps\tFedora #03\n00000007\tU\tLipstick\tRed Lipstick #04\n",
+        )
+        .unwrap();
+        let m = build(&c);
+        let card = |id: u32| m.iter().find(|m| m.items == [id]).map(|m| (m.name.as_str(), m.variants[0].as_str())).unwrap();
+        assert_eq!((card(1), card(2)), (("Cap 1", "Blue"), ("Cap 2", "Red")), "two caps on one body: numbered, the colour below");
+        assert_eq!((card(3), card(4)), (("Cap", "Blue"), ("Work Boots", "")), "the only one of its name: no number");
+        assert_eq!((card(5).0, card(6).0), ("Fedora", "Fedora 1"), "a real name stays, the numbered one is told apart");
+        assert_eq!(card(7).0, "Red Lipstick #04");
+        assert!(m.iter().any(|m| m.items == [1] && m.hay[0].contains("blue cap #99")), "the old number is still found");
     }
 
     #[test]

@@ -1,1 +1,1 @@
-85f5c90b9fdf40ec792d1fa8aee10c4659ea0e037d9baa91e2dcf2026a113a75  villain-wear-0.2.3-hotfix-source.tar.gz
+57ec214a2884dae852ef7636eeaf87c432b4e84cbe8aff1669cf40d44559c2e5  villain-wear-0.2.4-beta.1-source.tar.gz

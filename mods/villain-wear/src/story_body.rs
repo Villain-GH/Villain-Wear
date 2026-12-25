@@ -1,11 +1,13 @@
 //! Story-body repair, live part (rules and tables: `story_body_logic.rs`). When the title equips a hollow story body on
-//! the played lead or on the partner, the absent anatomy is put back on that exact actor through the same whole-outfit
-//! force apply the look machines use; the worn pieces keep their variants and order, and no stored wardrobe, selection
-//! or visibility flag is read or written. Once per hollow episode per actor. Render config `story_body_repair` (on).
+//! the played lead or on the partner, or either is left with a torso and no legs (or the other way round), the absent
+//! anatomy is put back on that exact actor through the whole-outfit request the look machines use, once its files are
+//! in; the worn pieces keep their variants and order, and no stored wardrobe, selection or visibility flag is read or
+//! written. Once per episode per actor. Render config `story_body_repair` (on).
 //!
 //! Port of Modmee 0.41.1 `bed_body.inc` / `story_body.inc` (GPL-3.0-or-later). Script thread, both platforms (the
 //! natives are VISE's, as appearance.rs / coll_dress.rs).
 
+use crate::appearance::CollStart;
 use crate::preview_copy::{now_ms, partner_handle, player, H};
 use crate::probe_logic as pl;
 use crate::story_body_logic as sl;
@@ -14,11 +16,8 @@ use std::sync::atomic::{AtomicBool, Ordering::*};
 use std::sync::Mutex;
 
 const REQUEST_OUTFIT_COLLECTION: u64 = 0xF3C8_7E2F_9F2F_F6B1;
-const INSERT_OUTFIT_COLLECTION_ITEM: u64 = 0x7022_29C7_0178_11F7;
 const RELEASE_OUTFIT_COLLECTION: u64 = 0x8D7F_C247_5110_7432;
 const COPY_PED_OUTFIT_TO_COLLECTION: u64 = 0xB50C_7619_AE6B_8700;
-const FORCE_APPLY_OUTFIT_AND_OV_FROM_COLL: u64 = 0xE8D8_0305_04D1_80D3;
-const FORCE_APPLY_OUTFIT_FROM_COLL: u64 = 0x445E_49C5_5E96_BD9E;
 /// A look at each actor this often.
 const EVERY_MS: u64 = 1_500;
 
@@ -26,6 +25,24 @@ static ON: AtomicBool = AtomicBool::new(true);
 struct St {
     next: u64,
     episode: [sl::Episode; 2],
+    /// A repair went on: the next look at that actor is its read-back.
+    settling: [bool; 2],
+    /// The last whole body seen on that actor, for a half that goes missing later.
+    whole: [Vec<u32>; 2],
+    /// The broken body of the last look at that actor (`sl::row_hash` of what is on), 0 when it was whole.
+    seen: [u64; 2],
+    loading: Option<Loading>,
+}
+
+/// A repair whose files are asked for: a piece put on without them is left off by the title, and it does not say so.
+struct Loading {
+    h: H,
+    slot: usize,
+    coll: u32,
+    key: (u64, u64),
+    since: u64,
+    /// The pieces worn when it was asked for (`sl::row_hash`): anything else worn by then, and it is dropped.
+    worn: u64,
 }
 static ST: Mutex<Option<St>> = Mutex::new(None);
 
@@ -42,6 +59,10 @@ pub fn on_save_load() {
         if let Some(st) = g.as_mut() {
             st.next = 0;
             st.episode = Default::default();
+            st.settling = [false; 2];
+            st.whole = Default::default();
+            st.seen = [0; 2];
+            st.loading = None; // the title drops its collections with the save
         }
     }
 }
@@ -61,45 +82,91 @@ fn read(h: H) -> Option<Vec<(u32, u32)>> {
     pairs.filter(|p| !p.is_empty())
 }
 
-/// `pairs` put on `h` whole (the force apply of appearance.rs `coll_begin`).
-fn put_on(h: H, pairs: &[(u32, u32)]) -> bool {
-    let Some(c) = invoke(REQUEST_OUTFIT_COLLECTION, &[]).map(|r| r[0] as u32).filter(|c| pl::coll_valid(*c)) else { return false };
-    for (item, var) in pairs.iter().take(pl::COLL_MAX_ITEMS) {
-        if invoke(INSERT_OUTFIT_COLLECTION_ITEM, &[u64::from(c), pl::coll_pair(*item, *var)]).is_none() {
-            release(c);
-            return false;
-        }
+/// The (item, slot) list of what the actor wears, from memory.
+fn worn_slots(h: H) -> Vec<(u32, u32)> {
+    let base = crate::preview_copy::base();
+    let ped = crate::preview_copy::ped_ptr(base, h, 0);
+    if ped == 0 {
+        return Vec::new();
     }
-    let ok = match invoke(FORCE_APPLY_OUTFIT_AND_OV_FROM_COLL, &[u64::from(c), 0, h.0, h.1, 0, 0, 0]) {
-        Some(r) if (r[0] & 1) != 0 => true,
-        _ => invoke(FORCE_APPLY_OUTFIT_FROM_COLL, &[u64::from(c), 0, h.0, h.1, 0]).is_some_and(|r| (r[0] & 1) != 0),
-    };
-    release(c);
-    ok
+    let m = &crate::live::ProcMem;
+    pl::read_ped(m, base, ped).meta.and_then(|meta| pl::read_worn(m, meta).ok()).map(|(w, _)| w.iter().map(|w| (w.item, w.cat)).collect()).unwrap_or_default()
+}
+
+/// What the actor lacks of a body: all of it, by the outfit read (`sl::missing_anatomy`), or the torso or legs alone, by
+/// what is on them now. The outfit read can still list a piece the title left off.
+fn missing(row: &[(u32, u32)], slots: &[(u32, u32)], whole: &[u32]) -> Vec<(u32, u32)> {
+    if let Some(who) = sl::who_of(row) {
+        return sl::missing_anatomy(who, row);
+    }
+    if row.is_empty() {
+        return Vec::new();
+    }
+    let on: Vec<u32> = slots.iter().map(|s| s.0).collect();
+    let slot = |i: u32| slots.iter().find(|s| s.0 == i).map(|s| s.1).or_else(|| pl::known_slot(i));
+    let asked: Vec<u32> = row.iter().map(|p| p.0).collect();
+    let half = other_half(&on, &slot, &[&asked, whole]);
+    half.map(|i| row.iter().copied().find(|p| p.0 == i).unwrap_or((i, sl::BASE))).into_iter().collect()
+}
+
+/// `sl::missing_half` with the looks read this session behind `looks`.
+pub(crate) fn other_half(items: &[u32], slot: &dyn Fn(u32) -> Option<u32>, looks: &[&[u32]]) -> Option<u32> {
+    sl::missing_half(items, slot, looks).or_else(|| {
+        // whose half it is, from the outfits read before
+        let have = sl::lone_half(items, slot)?;
+        let known = crate::pswap::wears::looks_with(have)?;
+        sl::missing_half(items, slot, &known.iter().map(Vec::as_slice).collect::<Vec<_>>())
+    })
 }
 
 fn check(h: H, slot: usize, st: &mut St) {
-    let row = read(h);
-    let who = row.as_deref().and_then(sl::who_of);
-    let hollow_row = who.and(row.as_deref());
-    if !st.episode[slot].should_repair(hollow_row, now_ms()) {
+    let slots = worn_slots(h);
+    let row = read(h).unwrap_or_default();
+    let add = missing(&row, &slots, &st.whole[slot]);
+    let broken = (!add.is_empty()).then_some(row.as_slice());
+    if broken.is_none() && sl::is_whole(&slots) {
+        st.whole[slot] = slots.iter().map(|s| s.0).collect();
+    }
+    // seen twice: the first look can fall between two outfits
+    let seen = broken.map_or(0, |_| sl::row_hash(&slots));
+    if std::mem::replace(&mut st.seen[slot], seen) != seen {
         return;
     }
-    let (Some(who), Some(row)) = (who, row) else { return };
-    let add = sl::missing_anatomy(who, &row);
-    if add.is_empty() {
+    if std::mem::take(&mut st.settling[slot]) {
+        st.episode[slot].read_back(broken);
+    }
+    if !st.episode[slot].should_repair(broken, now_ms()) {
         return;
     }
-    crate::log(&sl::log_line(who, row.len(), &add));
+    crate::log(&sl::log_line(if slot == 0 { "player" } else { "partner" }, row.len(), &add));
     let mut all = row.clone();
-    all.extend_from_slice(&add);
-    let ok = put_on(h, &all);
-    // read what is shown back: still hollow = the episode backs off and retries (max sl::MAX_TRIES), as Modmee
-    // dressgate.inc 2576-2600 re-reads, discards and retries; whole = the episode ends
-    let after = read(h);
-    let still = after.as_deref().and_then(sl::who_of).and(after.as_deref());
-    st.episode[slot].read_back(still);
-    crate::log(&format!("story body: {} added {} piece(s), applied={ok}, still hollow={}", if slot == 0 { "player" } else { "partner" }, add.len(), still.is_some()));
+    all.extend(add.iter().filter(|p| !row.contains(p)));
+    match crate::appearance::coll_begin(h, &all) {
+        Ok(CollStart::Wait { coll, key }) => st.loading = Some(Loading { h, slot, coll, key, since: now_ms(), worn: sl::row_hash(&slots) }),
+        Ok(CollStart::Done(ok)) => {
+            crate::log(&format!("story body: put on without waiting for files, applied={ok}"));
+            st.settling[slot] = true;
+        }
+        Err(why) => crate::log(&format!("story body: not put on: {why}")),
+    }
+}
+
+/// The repair under way: put on once its files are in, dropped when the actor was dressed otherwise meanwhile.
+fn load_tick(st: &mut St, now: u64, free: bool) {
+    let Some(l) = st.loading.take() else { return };
+    if !free || !crate::preview_copy::exists(l.h) || sl::row_hash(&worn_slots(l.h)) != l.worn {
+        crate::appearance::coll_release(l.coll);
+        crate::log("story body: dropped, the clothes changed while its files loaded");
+        return;
+    }
+    match crate::appearance::coll_poll(l.h, l.coll, l.key, l.since, now) {
+        None => st.loading = Some(l),
+        Some(r) => {
+            crate::log(&format!("story body: files in after {} ms, {}", now.saturating_sub(l.since), r.err().unwrap_or_else(|| "put on".into())));
+            st.settling[l.slot] = true;
+            st.next = now + EVERY_MS;
+        }
+    }
 }
 
 /// Script thread, every tick.
@@ -109,17 +176,22 @@ pub fn tick() {
     }
     let now = now_ms();
     let Ok(mut g) = ST.try_lock() else { return };
-    let st = g.get_or_insert_with(|| St { next: 0, episode: Default::default() });
-    if now < st.next {
+    let st = g.get_or_insert_with(|| St { next: 0, episode: Default::default(), settling: [false; 2], whole: Default::default(), seen: [0; 2], loading: None });
+    if now < st.next && st.loading.is_none() {
         return;
+    }
+    let me = player();
+    // not while the title or the menu owns the player (pause, cutscene, a menu wear in flight)
+    let free = me.is_some_and(|me| crate::player_wear::blocked(me).is_none()) && !crate::player_wear::busy() && !crate::preview_copy::WANT.load(Relaxed);
+    if st.loading.is_some() {
+        return load_tick(st, now, free);
     }
     st.next = now + EVERY_MS;
-    let Some(me) = player() else { return };
-    // not while the title or the menu owns the player (pause, cutscene, a menu wear in flight)
-    if crate::player_wear::blocked(me).is_some() || crate::player_wear::busy() || crate::preview_copy::WANT.load(Relaxed) {
+    let Some(me) = me.filter(|_| free) else { return };
+    check(me, 0, st);
+    if st.loading.is_some() {
         return;
     }
-    check(me, 0, st);
     if let Some(p) = partner_handle().filter(|&p| crate::preview_copy::exists(p)) {
         check(p, 1, st);
     } else {

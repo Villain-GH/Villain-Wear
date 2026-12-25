@@ -952,6 +952,11 @@ fn scan_pool_at(pool: usize, out: &mut Vec<(usize, u64)>) -> bool {
     true
 }
 
+/// Whether a ped of `model` lives at `ped` right now.
+pub(crate) fn ped_there(base: usize, ped: usize, model: u64) -> bool {
+    base != 0 && scan_ped_pool(base).peds.contains(&(ped, model))
+}
+
 /// Every live ped in the ped pool (CPed*), at most `max`, via the shared 256-slot bulk scan cache. Any thread.
 pub(crate) fn pool_peds(base: usize, max: usize) -> Vec<usize> {
     if base == 0 || max == 0 {

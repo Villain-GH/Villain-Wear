@@ -270,6 +270,11 @@ impl Takeover {
     /// with `strip_under_suit`, at the same two places.
     pub(super) fn keep_body_parts(&self, look: &mut Vec<u32>) {
         keep_body(look, &cac_core::outfits::LUCIA_BODY, &[&self.own_worn, &self.start, &self.baseline]);
+        // a torso without legs or the other way round, on any character
+        if let Some(half) = crate::story_body::other_half(look, &known_slot, &[&self.own_worn, &self.start, &self.baseline]) {
+            look.push(half);
+            look.sort_unstable();
+        }
     }
 
     /// Builds the postable look for `item` (or the base look when `None`), applying `preview_off` hover removal +

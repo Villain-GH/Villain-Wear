@@ -135,6 +135,14 @@ pub const PLACES: [(u32, &str, &str); 126] = [
     (0xfde1c3b3, "Stomach, right", "tattoostomachrt"),
 ];
 
+/// The places of the zone table no name was found for, sorted.
+const UNNAMED: [u32; 9] = [0x1527_e13c, 0x2eed_ce35, 0x5798_9f8a, 0x60b5_31c3, 0xa478_2c36, 0xaef4_908b, 0xb3a9_19f8, 0xe0bb_7418, 0xe534_fd0f];
+
+/// Whether a place (the title's slot of a piece) is one for tattoos.
+pub fn is_place(id: u32) -> bool {
+    PLACES.binary_search_by_key(&id, |p| p.0).is_ok() || UNNAMED.binary_search(&id).is_ok()
+}
+
 /// The place's own name ("Chest, left"), `None` for a place the table does not name.
 pub fn name(place: u32) -> Option<&'static str> {
     PLACES.binary_search_by_key(&place, |p| p.0).ok().map(|i| PLACES[i].1)

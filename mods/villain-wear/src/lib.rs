@@ -55,6 +55,7 @@ mod player_wear;
 mod player_wear_logic;
 mod model_swap;
 mod lead_inventory;
+mod tattoo_stack;
 mod kept_look_logic;
 mod target;
 mod target_logic;
@@ -523,6 +524,7 @@ impl NativeMod for VillainWearMod {
         section_cam::unload();
         item_alias::unload();
         lead_inventory::unload();
+        tattoo_stack::unload();
         world_freeze::unload();
         preview_copy::unload();
         truekeys_compat::unload();

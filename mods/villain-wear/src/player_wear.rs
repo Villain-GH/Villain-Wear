@@ -908,6 +908,12 @@ fn story_outfit(male: bool) -> u32 {
     invoke(nat::GET_STORY_OUTFIT, &[u64::from(if male { wl::CHAR_JASON } else { wl::CHAR_LUCIA })]).map_or(0, |r| r[0] as u32)
 }
 
+/// The story outfit the kept look of the lead of `model` was worn over; 0: none.
+pub(crate) fn kept_story(model: u64) -> u32 {
+    let key = hair_key(model);
+    with_kept(|l| l.iter().find(|k| k.key == key).map_or(0, |k| k.story))
+}
+
 /// A Wear ended with `pairs` on the lead of `model`: that is the look to come back to.
 fn keep_worn(model: u64, pairs: &[(u32, u32)]) {
     if !is_story_lead_model(model) || pairs.is_empty() || crate::data_files::external_swap() {
@@ -1838,8 +1844,11 @@ fn step(j: &mut Job, now: u64) -> Option<bool> {
             }
             emit("player_wear_live_verify", &[("requested", j.pairs.len().to_string()), ("on", on.len().to_string()), ("not_on", off.len().to_string()), ("not_on_items", list(&off)), ("readable", worn.is_some().to_string()), ("after_ms", waited.to_string())]);
             j.live_only.extend(off.clone());
+            let live = !on.is_empty();
+            // the body itself stays in the look even when it is not on yet: `story_body` puts it on once it is there
+            let body: Vec<(u32, u32)> = j.pairs.iter().copied().filter(|p| live && off.contains(&p.0) && crate::story_body_logic::is_anatomy(plain_item(p.0))).collect();
             j.pairs = on;
-            let live = !j.pairs.is_empty();
+            j.pairs.extend(body);
             if j.restore && off.is_empty() && live {
                 original_refresh_verified();
             }
@@ -1882,7 +1891,7 @@ fn live_begin(j: &mut Job, now: u64) -> Option<bool> {
             return None;
         }
     }
-    let look = wl::live_look(&j.look);
+    let mut look = wl::live_look(&j.look);
     let mut player_pairs = match capture(j.who) {
         Ok(p) => p,
         Err(e) => {
@@ -1903,6 +1912,12 @@ fn live_begin(j: &mut Job, now: u64) -> Option<bool> {
         // without the player's variants every piece would take its default colour: the live look is skipped
         emit("player_wear_live_skipped", &[("why", "player variants unreadable".into())]);
         return Some(finish(j, false));
+    }
+    // a torso without legs (or the other way round) never goes on: what is worn may have lost it before this Wear
+    let worn_now: Vec<u32> = player_pairs.iter().map(|p| p.0).collect();
+    if let Some(half) = crate::story_body::other_half(&look, &item_cat, &[&worn_now, &j.before_worn]) {
+        look.push(half);
+        emit("player_wear_body_half", &[("added", pl::hex32(half))]);
     }
     // a kept outfit's own variants first (snapshotted at `start()`; none when the restore puts the start outfit back)
     let (mut pairs, known) = pl::with_vars_over(&look[..look.len().min(pl::COLL_MAX_ITEMS)], &j.base_vars, &player_pairs);

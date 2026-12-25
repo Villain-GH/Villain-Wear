@@ -23,7 +23,7 @@ use std::sync::atomic::{AtomicBool, AtomicU32, AtomicU64, AtomicUsize, Ordering:
 use super::hook::{self, Patch, Regs};
 use super::mem;
 use super::settings::{self, Wardrobe};
-use crate::wears_logic::{clothes_after, made_for_body, TitleChange, TitleHair};
+use crate::wears_logic::{clothes_after, lucias_body, made_for_body, TitleChange, TitleHair, LUCIA_BODY};
 
 fn say(text: std::fmt::Arguments) {
     // One formatting pass (the prefix included), not a String and then a second copy of it in `super::log`.
@@ -82,15 +82,6 @@ const BASE_SKIN_OFF: [u32; 4] = [0x5981_b546, 0x5445_1fcd, 0x11a1_bdcf, 0xb987_1
 
 const LUCIA_KEY: u64 = 0x6b13_b6b4_3f95_9856;
 const JASON_KEY: u64 = 0xfbf1_dae4_1545_b75d;
-
-/// Lucia's own body parts (bodypart components of her wardrobe that cs_vicki's has not).
-#[rustfmt::skip]
-const LUCIA_BODY: [u32; 28] = [
-    0x0156_dbab, 0x06be_d6f8, 0x07d2_7af3, 0x144e_6ee3, 0x1c2a_333b, 0x1da9_07af, 0x202c_c73f, 0x343c_3d48,
-    0x4086_335a, 0x492e_ee75, 0x4940_0ca6, 0x5ba5_864b, 0x5ca5_6403, 0x5f68_91a8, 0x6675_a3a8, 0x998d_7603,
-    0x9b09_8d4e, 0xa4ee_28a8, 0xabc6_37da, 0xb669_3d58, 0xc4a5_0ff5, 0xc692_bc3f, 0xcd0b_9b15, 0xdc18_0dce,
-    0xdd50_0b66, 0xdde9_3772, 0xf058_5a87, 0xf4bb_0664,
-];
 
 static BASE: AtomicUsize = AtomicUsize::new(0);
 static UNLOADING: AtomicBool = AtomicBool::new(false);
@@ -444,11 +435,11 @@ fn dress_in(player: u64, look: usize, what: &str) -> bool {
     let (b0, b1) = (Align16([0u8; 32]), Align16([0u8; 32]));
     // SAFETY: as above; the blocks are ours, 16-byte aligned and empty, fault-guarded.
     let Ok(done) = crate::guard::guarded(|| unsafe { dress(player, look as *const u8, 2, token, b0.0.as_ptr(), b1.0.as_ptr()) }) else {
-        say(format_args!("  dressing the player's ped at {player:#x} in {what} faulted: will retry"));
+        say(format_args!("  dressing the ped at {player:#x} in {what} faulted: will retry"));
         return false;
     };
-    say(format_args!("  the game was asked to dress the player's ped at {player:#x} in {what}: {}", if done != 0 { "taken" } else { "refused" }));
-    if done != 0 && crate::preview_copy::WANT.load(Relaxed) {
+    say(format_args!("  the game was asked to dress the ped at {player:#x} in {what}: {}", if done != 0 { "taken" } else { "refused" }));
+    if done != 0 && player == local_player() && crate::preview_copy::WANT.load(Relaxed) {
         crate::coll_dress::mark_player_pairs_stale();
         crate::probe_logic::push_takeover_cmd(crate::probe_logic::TakeoverCmd::Rebase);
     }
@@ -821,6 +812,15 @@ impl Lead {
         self.worn_under(appearance, settings::wardrobe(self.index))
     }
 
+    /// `look` for a ped nothing dresses a second time (a scene's double, one being built): the worn look while the
+    /// files of a made one are not in. They are asked for, so the next dress has them.
+    fn in_time(&self, look: u64) -> u64 {
+        match self.look.load(Relaxed) as u64 {
+            worn if worn != 0 && is_wardrobe_made(look) && !is_resident(look as usize) => worn,
+            _ => look,
+        }
+    }
+
     /// How many times in a row the game has now asked for the outfit at `appearance`, which is
     /// about to be replaced because the wardrobe is OFF; 0 for a request that does not count.
     /// From `INSIST_TIMES` on the game is taken to insist (`dress_called` then answers "done").
@@ -1025,11 +1025,8 @@ impl Lead {
                     }
                 }
                 let bodiless = pieces.is_some() && of > 0 && !hers && !owners && held * 3 < of * 2;
-                let through = owners || match mode {
-                    Wardrobe::On => !bodiless,
-                    _ => !hers && !bodiless,
-                };
-                if through {
+                // Lucia's own body never takes the place of the character picked, with the wardrobe on ON either
+                if owners || (!hers && !bodiless) {
                     return None;
                 }
                 if bodiless {
@@ -1258,11 +1255,6 @@ fn swap_in(lead: &Lead, regs: &mut Regs, what: &str, ped: u64) {
     if let Some(own) = stand_in {
         regs.rdx = own;
     }
-}
-
-/// Whether `pieces` hold one of Lucia's own body parts.
-fn lucias_body(pieces: &[(u32, u32)]) -> bool {
-    pieces.iter().any(|(component, _)| LUCIA_BODY.contains(component))
 }
 
 /// Whether every one of `pieces` is in an outfit read this session that holds Lucia's own body:
@@ -1535,6 +1527,7 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
     if regs.rcx == local_player() {
         crate::body_shape::player_dressed();
     }
+    face_wait_over(regs);
     let record = mem::u64(regs.rcx as usize + 0x20);
     let Some(lead) = record.and_then(lead_of_record) else {
         // "Body: theirs": a ped of the character's own model, which the lead is built from.
@@ -1564,6 +1557,9 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
         }
         return;
     };
+    if regs.rcx != local_player() {
+        crate::body_shape::other_lead_dressed();
+    }
     let kept = KEPT_STATE.load(Acquire);
     if kept != 0 && ((kept >> 32) as usize).saturating_sub(1) == lead.index {
         KEPT_STATE.store(0, Release);
@@ -1574,6 +1570,7 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
         note_handed(regs, look);
         match look {
             Some(look) => {
+                let look = if regs.rcx == local_player() { look } else { lead.in_time(look) };
                 lead.files_this_session(look);
                 wears_said(lead, if wearing { "dressed in the other look" } else { "dressed in their own default look" }, regs.rdx, regs.rcx, regs.ret);
                 regs.rdx = look;
@@ -1602,7 +1599,7 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
         && (regs.rcx != lp || wearing || lead_eye_active)
         && mem::u64(lp as usize + 0x20) == record;
     if let Some(look) = face_look(lead, regs.rdx, eye_eligible) {
-        let hand = hand_over(title_takes(regs, look as usize), regs.rcx == lp, own_dress);
+        let hand = hand_over(title_takes(regs, look as usize), own_dress);
         if EYE_LOOK_SAID.fetch_add(1, Relaxed) < 40 {
             say(format_args!("face: ped {:#x} of {}'s model is dressed in look {:#010x} filed {:#010x} with the right face in it (instead of look {:#010x}): {}", regs.rcx, lead.name, mem::u32(look as usize).unwrap_or(0), mem::u32(look as usize + 4).unwrap_or(0), mem::u32(regs.rdx as usize).unwrap_or(0), match hand {
                 HandOver::Now => "now",
@@ -1614,6 +1611,14 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
             HandOver::Now => {
                 regs.rdx = look;
                 note_handed(regs, None);
+            }
+            HandOver::Later if regs.rcx != lp => {
+                if let Ok(mut w) = FACE_WAIT.try_lock() {
+                    if w.len() >= 8 {
+                        w.remove(0);
+                    }
+                    w.push((regs.rcx, look as usize, HANDED_WAIT_TICKS, lead.key));
+                }
             }
             HandOver::Later => {
                 if let Ok(mut h) = HANDED.try_lock() {
@@ -1703,10 +1708,10 @@ enum HandOver {
     Never,
 }
 
-/// `takes`: the title's dress routine takes the look now; `player`: the ped is the played one; `own_dress`: this dress is
-/// `handed_tick`'s, which is not followed by another one.
-fn hand_over(takes: bool, player: bool, own_dress: bool) -> HandOver {
-    match (takes, player && !own_dress) {
+/// `takes`: the title's dress routine takes the look now; `own_dress`: this dress is `handed_tick`'s, which is not
+/// followed by another one.
+fn hand_over(takes: bool, own_dress: bool) -> HandOver {
+    match (takes, !own_dress) {
         (true, _) => HandOver::Now,
         (false, true) => HandOver::Later,
         (false, false) => HandOver::Never,
@@ -1893,6 +1898,7 @@ pub fn on_save_load() {
     GATE_MADE.lock().unwrap_or_else(|e| e.into_inner()).clear();
     KEPT_STATE.store(0, Release);
     READY_EARLY_AT.store(0, Relaxed);
+    FACE_WAIT.lock().unwrap_or_else(|e| e.into_inner()).clear();
     let mut states: Vec<u32> = Vec::new();
     for looks in [&EYE_LOOKS, &FACE_LOOKS, &WARDROBE_LOOKS] {
         let mut made = looks.lock().unwrap_or_else(|e| e.into_inner());
@@ -2203,8 +2209,27 @@ fn is_headwear(item: u32) -> bool {
     crate::catalog_category(item).is_some_and(|c| crate::probe_logic::is_headwear_cat(&c))
 }
 
+/// `GET_PERSCHAR_OUTFIT`'s own read: `ecx` the character, the story outfit the title holds for them in `eax`.
+const STORY_OUTFIT: usize = 0x04be_9410;
+const STORY_OUTFIT_BYTES: [u8; 16] = [0x48, 0x83, 0xec, 0x28, 0xe8, 0xa7, 0x3d, 0x3e, 0x00, 0x48, 0x85, 0xc0, 0x74, 0x08, 0x8b, 0x40];
+
+/// The story outfit the title names for lead `index` now (a mission's, the prologue's); 0: none.
+fn story_now(index: usize) -> u32 {
+    let mut live = [0u8; 16];
+    if BASE.load(Relaxed) == 0 || !mem::bytes(at(STORY_OUTFIT), &mut live) || live != STORY_OUTFIT_BYTES {
+        return 0;
+    }
+    // SAFETY: a table lookup of the title's (bytes checked) with one u32 argument, which writes nothing; guarded.
+    let f: unsafe extern "win64" fn(u32) -> u32 = unsafe { std::mem::transmute(at(STORY_OUTFIT)) };
+    crate::guard::guarded(|| unsafe { f(LEAD_IDENTITY[index]) }).unwrap_or(0)
+}
+
 /// What the outfit shown to `see_title_hair` last changes on lead `index`'s picked look.
 fn title_change(index: usize) -> TitleChange {
+    // Lucia's ON: the title's clothes always win
+    if index == 0 && settings::wardrobe(index) == Wardrobe::On {
+        return TitleChange::Outfit;
+    }
     TITLE_HAIR[index].try_lock().map_or(TitleChange::Nothing, |t| t.change())
 }
 
@@ -2271,6 +2296,50 @@ fn note_handed(regs: &Regs, look: Option<u64>) {
     }
 }
 
+/// Other peds of the leads' models (the pause page's, the partner) the title dressed while the files of their outfit
+/// with the right face were not in: (ped, that look, frames left, model). Such a ped may never be dressed again, so the
+/// look goes on as soon as it can.
+static FACE_WAIT: Mutex<Vec<(u64, usize, usize, u64)>> = Mutex::new(Vec::new());
+
+/// The title dresses this ped in a whole outfit: what it waited for before is out of date.
+fn face_wait_over(regs: &Regs) {
+    if mem::u8(regs.rdx as usize + 8).is_some_and(|k| k & 0xf != 1) {
+        if let Ok(mut w) = FACE_WAIT.try_lock() {
+            w.retain(|e| e.0 != regs.rcx);
+        }
+    }
+}
+
+/// Every frame outside cutscenes: the peds of `FACE_WAIT` whose files are in, when they still exist.
+fn face_wait_tick() {
+    let ready: Vec<(u64, usize)> = {
+        let Ok(mut w) = FACE_WAIT.try_lock() else { return };
+        if w.is_empty() || crate::player_wear::busy() || crate::model_swap::busy() {
+            return;
+        }
+        let mut ready = Vec::new();
+        w.retain_mut(|(ped, look, left, model)| {
+            *left = left.saturating_sub(1);
+            if *left == 0 || !is_eye_made(*look) {
+                return false;
+            }
+            if !is_resident(*look) {
+                return true;
+            }
+            if crate::preview_copy::ped_there(crate::preview_copy::base(), *ped as usize, *model) {
+                ready.push((*ped, *look));
+            }
+            false
+        });
+        ready
+    };
+    for (ped, look) in ready {
+        HANDING.store(true, Relaxed);
+        dress_in(ped, look, "their outfit with the right face in it");
+        HANDING.store(false, Relaxed);
+    }
+}
+
 /// Every frame outside cutscenes: puts the look `note_handed` waits for on once its files are there.
 fn handed_tick() {
     let ready = {
@@ -2313,8 +2382,8 @@ pub(crate) fn lead_built_from(model: u64) -> Option<u64> {
 
 /// A look was picked in the menu for lead `index` (None: the played one): the title's clothes of now are no change to it.
 pub(crate) fn look_picked(index: Option<usize>) {
-    if let Some(t) = index.or_else(lead_of_player).and_then(|i| TITLE_HAIR.get(i)) {
-        t.lock().unwrap_or_else(|e| e.into_inner()).picked();
+    if let Some(t) = index.or_else(lead_of_player).and_then(|i| Some((TITLE_HAIR.get(i)?, i))) {
+        t.0.lock().unwrap_or_else(|e| e.into_inner()).picked(story_now(t.1));
     }
     *HANDED.lock().unwrap_or_else(|e| e.into_inner()) = None;
     TITLE_ON.store(false, Relaxed);
@@ -2324,6 +2393,7 @@ pub(crate) fn look_picked(index: Option<usize>) {
 /// Shows `TITLE_HAIR` one outfit of the title made on the lead.
 fn see_title_hair(index: usize, native: &[(u32, u32)]) {
     let base = BASE.load(Relaxed);
+    let (story, kept) = (story_now(index), crate::player_wear::kept_story(LEADS[index].key));
     let Ok(mut t) = TITLE_HAIR[index].try_lock() else { return };
     let (mut hair, mut clothes, mut headwear) = (Vec::new(), Vec::new(), Vec::new());
     for &(item, var) in native {
@@ -2334,6 +2404,7 @@ fn see_title_hair(index: usize, native: &[(u32, u32)]) {
             _ => clothes.push(item),
         }
     }
+    t.story(story, kept);
     t.see(hair, clothes, headwear);
 }
 
@@ -2422,11 +2493,12 @@ fn title_look(index: usize, worn: &[(u32, u32)], pick: Option<(u32, u32)>, forei
         make_look(&pieces, key.1 ^ 0x5a5a_0017, evicted.map(|e| e.1), false)
     };
     say(format_args!(
-        "{} plays someone else{}: the game's outfit {:#010x} filed {:#010x} changes {change:?}: {clothes} clothing pieces go onto their {kept} person and hair pieces: {}",
+        "{} plays someone else{}: the game's outfit {:#010x} filed {:#010x} (story outfit {:#010x}) changes {change:?}: {clothes} clothing pieces go onto their {kept} person and hair pieces: {}",
         LEADS[index].name,
         if foreign { " on that person's own model" } else { "" },
         key.0,
         key.1,
+        story_now(index),
         if made.is_some() { "made" } else { "no look came of it, the picked look stays" }
     ));
     let Ok(Some((state, ptr))) = store_wardrobe_look(key, made) else {
@@ -3025,7 +3097,7 @@ unsafe extern "win64" fn build_entered(regs: *mut Regs) {
         }
         return;
     }
-    if let Some(look) = lead.worn(regs.rdx) {
+    if let Some(look) = lead.worn(regs.rdx).map(|l| lead.in_time(l)) {
         lead.files_this_session(look);
         wears_said(lead, if wearing { "built in the other look" } else { "built in their own default look" }, regs.rdx, 0, regs.ret);
         regs.rdx = look;
@@ -3159,6 +3231,7 @@ pub(crate) fn tick_now() {
     let in_cutscene = crate::vise_link::cutscene_playing();
     if !in_cutscene {
         handed_tick();
+        face_wait_tick();
     }
     for lead in &LEADS {
         let pf_key = PREFETCH_KEY[lead.index].swap(0, Relaxed);
@@ -3443,16 +3516,13 @@ mod gate_tests {
 
     #[test]
     fn a_look_the_title_would_refuse_never_takes_the_place_of_its_outfit() {
-        for player in [false, true] {
-            for own_dress in [false, true] {
-                assert_eq!(hand_over(true, player, own_dress), HandOver::Now);
-                assert_ne!(hand_over(false, player, own_dress), HandOver::Now);
-            }
+        for own_dress in [false, true] {
+            assert_eq!(hand_over(true, own_dress), HandOver::Now);
+            assert_ne!(hand_over(false, own_dress), HandOver::Now);
         }
-        // the played character gets it once its files are in, and that dress starts no other
-        assert_eq!(hand_over(false, true, false), HandOver::Later);
-        assert_eq!(hand_over(false, true, true), HandOver::Never);
-        assert_eq!(hand_over(false, false, false), HandOver::Never);
+        // it goes on once its files are in, and that dress starts no other
+        assert_eq!(hand_over(false, false), HandOver::Later);
+        assert_eq!(hand_over(false, true), HandOver::Never);
     }
 
     #[test]

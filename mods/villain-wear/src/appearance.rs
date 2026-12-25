@@ -532,7 +532,7 @@ fn dress(ped: usize, k: &Key) -> i32 {
 
 // ------------------------------------------------------------------------------------------ outfit collections
 
-fn coll_release(c: u32) {
+pub(crate) fn coll_release(c: u32) {
     if pl::coll_valid(c) {
         let _ = invoke(nat::RELEASE_OUTFIT_COLLECTION, &[u64::from(c)]);
     }
@@ -567,13 +567,13 @@ fn clear_held_outfit(lead: Lead) {
     emit("appearance_clear_held", &[("lead", lead.name().into()), ("outfit", pl::hex32(cur)), ("ok", ok.to_string())]);
 }
 
-enum CollStart {
+pub(crate) enum CollStart {
     Wait { coll: u32, key: (u64, u64) },
     Done(bool),
 }
 
 /// One collection of `pairs` for the player `h`: requested (the game's own request) or force-applied.
-fn coll_begin(h: H, pairs: &[(u32, u32)]) -> Result<CollStart, String> {
+pub(crate) fn coll_begin(h: H, pairs: &[(u32, u32)]) -> Result<CollStart, String> {
     let c = invoke(nat::REQUEST_OUTFIT_COLLECTION, &[]).ok_or("REQUEST_OUTFIT_COLLECTION refused by VISE")?[0] as u32;
     if !pl::coll_valid(c) {
         return Err("no free outfit collection".into());
@@ -618,7 +618,7 @@ fn coll_begin(h: H, pairs: &[(u32, u32)]) -> Result<CollStart, String> {
 }
 
 /// Some(applied) once the requested collection loaded and was applied (or given up); None while it loads.
-fn coll_poll(h: H, coll: u32, key: (u64, u64), since: u64, now: u64) -> Option<Result<(), String>> {
+pub(crate) fn coll_poll(h: H, coll: u32, key: (u64, u64), since: u64, now: u64) -> Option<Result<(), String>> {
     match invoke(nat::HAS_OUTFIT_REQUEST_LOADED, &[key.0, key.1]) {
         None => {
             coll_release(coll);

@@ -87,6 +87,8 @@ mod player_wear_logic;
 mod model_swap;
 #[path = "../../src/lead_inventory.rs"]
 mod lead_inventory;
+#[path = "../../src/tattoo_stack.rs"]
+mod tattoo_stack;
 #[path = "../../src/kept_look_logic.rs"]
 mod kept_look_logic;
 #[path = "../../src/target.rs"]
@@ -331,7 +333,8 @@ use windows_sys::Win32::System::LibraryLoader::{
     GET_MODULE_HANDLE_EX_FLAG_FROM_ADDRESS, GET_MODULE_HANDLE_EX_FLAG_PIN,
 };
 use windows_sys::Win32::System::Memory::{
-    MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
+    MEMORY_BASIC_INFORMATION, MEM_COMMIT, PAGE_EXECUTE, PAGE_EXECUTE_READ, PAGE_EXECUTE_READWRITE,
+    PAGE_EXECUTE_WRITECOPY, PAGE_GUARD, PAGE_NOACCESS, VirtualQuery,
 };
 use windows_sys::Win32::System::SystemInformation::{GetLocalTime, GetSystemDirectoryW};
 use windows_sys::Win32::System::SystemServices::{DLL_PROCESS_ATTACH, DLL_PROCESS_DETACH};
@@ -394,6 +397,7 @@ pub unsafe extern "system" fn DllMain(module: HMODULE, reason: u32, _reserved: *
         section_cam::unload();
         item_alias::unload();
         lead_inventory::unload();
+        tattoo_stack::unload();
         // the world freeze puts the world back from the next script tick, if one still runs (atomics only here)
         world_freeze::unload();
         // a parked or standing preview copy is deleted from its own script on the next tick, if one still runs
@@ -828,12 +832,14 @@ unsafe fn find_game() -> Option<usize> {
         let base = info.BaseAddress as usize;
         let size = info.RegionSize;
         // A copy of the file (Darner keeps one) has the same header: only the mapped image has this
-        // build's code at the hook's place, which `code_ready` checks.
+        // build's code at the hook's place, which `code_ready` checks. A copy laid out like the image has the code
+        // too, but not as memory that may run.
         if info.State == MEM_COMMIT
             && info.Protect & (PAGE_NOACCESS | PAGE_GUARD) == 0
             && size >= 0x1000
             && is_game_header(process, base)
             && frame::code_ready(base)
+            && runs_code(base + ident::FRAME_SITE)
         {
             return Some(base);
         }
@@ -844,6 +850,13 @@ unsafe fn find_game() -> Option<usize> {
         addr = next;
     }
     None
+}
+
+/// Whether the memory at `at` may run as code.
+unsafe fn runs_code(at: usize) -> bool {
+    let mut info: MEMORY_BASIC_INFORMATION = std::mem::zeroed();
+    VirtualQuery(at as *const c_void, &mut info, std::mem::size_of::<MEMORY_BASIC_INFORMATION>()) != 0
+        && info.Protect & (PAGE_EXECUTE | PAGE_EXECUTE_READ | PAGE_EXECUTE_READWRITE | PAGE_EXECUTE_WRITECOPY) != 0
 }
 
 unsafe fn is_game_header(process: *mut c_void, base: usize) -> bool {

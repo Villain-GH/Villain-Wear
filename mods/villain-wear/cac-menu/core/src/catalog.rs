@@ -12,7 +12,7 @@
 
 use std::collections::HashSet;
 
-use crate::fasthash::FastMap;
+use crate::fasthash::{FastMap, FastSet};
 
 use crate::basemesh::BaseTable;
 use crate::styles::StyleTable;
@@ -127,6 +127,9 @@ pub struct Catalog {
     styles: StyleTable,
     /// Tattoo item -> the game's tattoo place (metaped +0x18, catalog-tattoo-zones.tsv `grp=`); names: `crate::tattoo_places`.
     tattoo_places: FastMap<u32, u32>,
+    /// Tattoos whose drawing on the body is known, and the pairs of them (smaller id first) that lie over each other.
+    tattoo_drawn: FastSet<u32>,
+    tattoo_covers: FastSet<(u32, u32)>,
 }
 
 impl Catalog {
@@ -303,6 +306,30 @@ impl Catalog {
             }
         }
         n
+    }
+
+    /// Which tattoo drawings lie over each other, from catalog-tattoo-covers.tsv: `item TAB the others`, each pair once;
+    /// an item listed alone lies over none. Returns how many items have a known drawing.
+    pub fn set_tattoo_covers(&mut self, text: &str) -> usize {
+        for line in text.lines().filter(|l| !l.starts_with('#')) {
+            let mut ids = line.split_whitespace().filter_map(|h| u32::from_str_radix(h, 16).ok());
+            let Some(item) = ids.next() else { continue };
+            self.tattoo_drawn.insert(item);
+            self.tattoo_covers.extend(ids.map(|other| (item.min(other), item.max(other))));
+        }
+        self.tattoo_drawn.len()
+    }
+
+    /// Whether putting tattoo `new` on takes `worn` off: their drawings lie over each other, or share a place when the
+    /// drawing of either is not known.
+    pub fn tattoo_covers(&self, new: u32, worn: u32) -> bool {
+        if new == worn {
+            return false;
+        }
+        if self.tattoo_drawn.contains(&new) && self.tattoo_drawn.contains(&worn) {
+            return self.tattoo_covers.contains(&(new.min(worn), new.max(worn)));
+        }
+        self.tattoo_place(new).is_some_and(|p| self.tattoo_place(worn) == Some(p))
     }
 
     /// The game's tattoo place of a tattoo item (from `set_tattoo_zones`), `None` when not known.
@@ -607,6 +634,17 @@ mod tests {
         assert_eq!((a.name.as_str(), a.variant.as_deref()), ("Alligator", Some("Colored")));
         let b = c.get(2).unwrap();
         assert_eq!((b.name.as_str(), b.variant.as_deref()), ("Outline", None), "no design named: kept");
+    }
+
+    #[test]
+    fn a_tattoo_takes_off_the_ones_it_covers() {
+        let mut c = Catalog::from_tsv("00000001\tU\tTattoos\tA\n00000002\tU\tTattoos\tB\n00000003\tU\tTattoos\tC\n00000004\tU\tTattoos\tD\n").unwrap();
+        c.set_tattoo_zones("00000001\ttorso\tgroup\tgrp=00000009\n00000002\ttorso\tgroup\tgrp=00000009\n00000003\ttorso\tgroup\tgrp=00000008\n00000004\ttorso\tgroup\tgrp=00000009\n");
+        assert_eq!(c.set_tattoo_covers("# c\n00000001\t00000003\n00000002\n00000003\n"), 3);
+        assert!(c.tattoo_covers(1, 3) && c.tattoo_covers(3, 1), "over each other, in two places");
+        assert!(!c.tattoo_covers(1, 2), "beside each other in one place");
+        assert!(c.tattoo_covers(1, 4) && !c.tattoo_covers(3, 4), "a drawing not known: its place decides");
+        assert!(!c.tattoo_covers(1, 1));
     }
 
     #[test]

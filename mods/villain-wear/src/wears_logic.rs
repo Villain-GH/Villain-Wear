@@ -14,6 +14,15 @@ pub const LUCIA_BODY: [u32; 28] = [
     0xdd50_0b66, 0xdde9_3772, 0xf058_5a87, 0xf4bb_0664,
 ];
 
+/// The ones of them that other people's looks hold too (134 of the cast's and 11 passers-by's, none with her head,
+/// torso or legs): they do not make a look hers.
+const SHARED_BODY: [u32; 4] = [0x06be_d6f8, 0x6675_a3a8, 0x9b09_8d4e, 0xcd0b_9b15];
+
+/// Whether `pieces` hold a body part that is Lucia's alone.
+pub fn lucias_body(pieces: &[(u32, u32)]) -> bool {
+    pieces.iter().any(|(c, _)| LUCIA_BODY.contains(c) && !SHARED_BODY.contains(c))
+}
+
 /// The other model's body (skin, head): pieces found in each of its looks and in none of the looks the
 /// game composes from its wardrobe, which is why the player is invisible in those.
 #[rustfmt::skip]
@@ -399,13 +408,23 @@ pub struct TitleHair {
     headwear: Vec<u32>,
     /// The title's clothes and headwear when the look was picked.
     picked_over: Option<(Vec<u32>, Vec<u32>)>,
+    /// The story outfit the title named when the look was picked this session.
+    picked_story: Option<u32>,
+    /// The title names a story outfit the look was not picked over.
+    story_on: bool,
     /// What was chosen, by category; None: shaved off.
     pub chosen: Vec<(u32, Option<(u32, u32)>)>,
 }
 
 impl TitleHair {
     pub const fn new() -> Self {
-        TitleHair { base: Vec::new(), last: Vec::new(), clothes: None, headwear: Vec::new(), picked_over: None, chosen: Vec::new() }
+        TitleHair { base: Vec::new(), last: Vec::new(), clothes: None, headwear: Vec::new(), picked_over: None, picked_story: None, story_on: false, chosen: Vec::new() }
+    }
+
+    /// Before `see`: the story outfit the title names `now` (0: none), and the one the kept look was worn over. A new
+    /// game or a mission dresses the lead in its own outfit first, with nothing seen before it to tell it from.
+    pub fn story(&mut self, now: u32, kept: u32) {
+        self.story_on = now != 0 && now != self.picked_story.unwrap_or(kept);
     }
 
     /// One outfit of the title: its hair, its clothes without headwear, and whether it has headwear (which may hide or
@@ -434,18 +453,25 @@ impl TitleHair {
             }
         }
         self.last = hair;
-        self.picked_over.get_or_insert_with(|| (clothes.clone(), headwear.clone()));
+        if !self.story_on {
+            self.picked_over.get_or_insert_with(|| (clothes.clone(), headwear.clone()));
+        }
         self.clothes = Some(clothes);
         self.headwear = headwear;
     }
 
     /// A look was picked in the menu: what the title has on the lead now is no change to it.
-    pub fn picked(&mut self) {
+    pub fn picked(&mut self, story: u32) {
+        self.picked_story = Some(story);
+        self.story_on = false;
         self.picked_over = self.clothes.clone().map(|c| (c, self.headwear.clone()));
     }
 
     /// What the outfit seen last changes on the look picked.
     pub fn change(&self) -> TitleChange {
+        if self.story_on {
+            return TitleChange::Outfit;
+        }
         let (Some((clothes, headwear)), Some(now)) = (&self.picked_over, &self.clothes) else { return TitleChange::Nothing };
         if clothes != now {
             TitleChange::Outfit
@@ -501,6 +527,14 @@ mod tests {
     const BEARD: u32 = 0x7C36_89DC;
 
     #[test]
+    fn parts_others_have_too_do_not_make_a_look_lucias() {
+        let base = 0x44e2_1c90;
+        assert!(lucias_body(&[(0x144e_6ee3, base), (0x06be_d6f8, base)]), "her head");
+        assert!(lucias_body(&[(0x492e_ee75, base)]), "her torso alone");
+        assert!(!lucias_body(&[(0x06be_d6f8, base), (0x6675_a3a8, base), (0x1234_5678, base)]), "Andrea's look");
+    }
+
+    #[test]
     fn a_barber_or_mirror_changes_the_hair_of_any_character() {
         let mut t = TitleHair::default();
         t.see(vec![(HAIR, 1, 9)], vec![5, 6], vec![]);
@@ -515,6 +549,34 @@ mod tests {
         // left without buying: back to before
         t.see(vec![(HAIR, 1, 9)], vec![5, 6], vec![]);
         assert!(t.chosen.is_empty(), "{:?}", t.chosen);
+    }
+
+    /// Issue #6: a new game's first outfit was taken for the clothes the look was picked over.
+    #[test]
+    fn a_story_outfit_goes_on_as_the_first_outfit_of_a_session() {
+        let (jail, own) = (vec![70, 71], vec![5, 6]);
+        let mut t = TitleHair::default();
+        t.story(9, 0);
+        t.see(vec![], jail.clone(), vec![]);
+        assert_eq!(t.change(), TitleChange::Outfit);
+        // the story lets go: the picked look is back, and stays the measure for a shop
+        t.story(0, 0);
+        t.see(vec![], own.clone(), vec![]);
+        assert_eq!(t.change(), TitleChange::Nothing);
+        t.see(vec![], vec![8], vec![]);
+        assert_eq!(t.change(), TitleChange::Outfit);
+        // a look picked over the story outfit stays on it, also after a load
+        let mut t = TitleHair::default();
+        t.story(9, 0);
+        t.see(vec![], jail.clone(), vec![]);
+        t.picked(9);
+        t.story(9, 0);
+        t.see(vec![], jail.clone(), vec![]);
+        assert_eq!(t.change(), TitleChange::Nothing);
+        let mut t = TitleHair::default();
+        t.story(9, 9);
+        t.see(vec![], jail, vec![]);
+        assert_eq!(t.change(), TitleChange::Nothing);
     }
 
     #[test]
@@ -545,7 +607,7 @@ mod tests {
         let mut t = TitleHair::default();
         assert_eq!(t.change(), TitleChange::Nothing);
         t.see(vec![(HAIR, 1, 9)], vec![5, 6], vec![]);
-        t.picked();
+        t.picked(0);
         // the title puts the same clothes on again
         t.see(vec![(HAIR, 1, 9)], vec![6, 5], vec![]);
         assert_eq!(t.change(), TitleChange::Nothing);
@@ -562,7 +624,7 @@ mod tests {
         let mut t = TitleHair::default();
         t.see(vec![], vec![5], vec![]);
         t.see(vec![], vec![7], vec![]);
-        t.picked();
+        t.picked(0);
         t.see(vec![], vec![7], vec![]);
         assert_eq!(t.change(), TitleChange::Nothing);
     }
@@ -570,7 +632,7 @@ mod tests {
     #[test]
     fn the_saves_own_outfit_at_a_load_is_no_change() {
         let mut t = TitleHair::default();
-        t.picked();
+        t.picked(0);
         t.see(vec![], vec![5], vec![HAT]);
         assert_eq!(t.change(), TitleChange::Nothing);
     }

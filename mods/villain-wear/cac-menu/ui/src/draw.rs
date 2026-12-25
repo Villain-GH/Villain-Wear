@@ -1631,11 +1631,11 @@ impl App {
             g.text_in(label, r, T_BODY + 2.0, Weight::Semibold, if sel { GRAPHITE } else { IVORY }, Align::Center);
             self.focus_ring(g, Ctl::Wardrobe(m), r, RADIUS);
         }
-        let (name, he, him) = self.who();
+        let (_, _, him) = self.who();
         let desc = match c.wardrobe {
             crate::backend::WardrobeMode::Off => format!("Always the chosen look. The game's wardrobe, barber and shops do not change {him}."),
-            crate::backend::WardrobeMode::Auto => format!("The game's wardrobe, barber and shops win, unless the look holds {name}'s own body."),
-            crate::backend::WardrobeMode::On => format!("The game's wardrobe, barber and shops always win. The body is completed so {he} stays visible."),
+            crate::backend::WardrobeMode::Auto => format!("The chosen look, until the story, the game's wardrobe, a barber or a shop changes {him}."),
+            crate::backend::WardrobeMode::On => "The game's clothes always win. The chosen character's face and body stay.".to_string(),
         };
         g.paragraph(&desc, l.ward_desc, T_BODY - 2.0, Weight::Regular, MIST, 3);
         // the last look the game committed

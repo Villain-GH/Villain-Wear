@@ -352,7 +352,22 @@ fn takeover_combine_replaces_only_exact_slot_and_layers_across_slots() {
     t.keep(TAT_2, true, &[], &mut noop);
     assert_eq!(t.baseline(), &[TOP, TAT_1, BRA_2, TAT_2]);
 
+    // Nor one in the same place.
+    const TAT_3: u32 = 0x7777_0003;
+    set_copy_slots(vec![(TAT_1, 0x16af_092e), (TAT_3, 0x16af_092e)]);
+    t.set_catalog(Box::new(|i| matches!(i, TAT_1 | TAT_2 | TAT_3).then(|| "Torso Tattoos".into())));
+    t.keep(TAT_3, true, &[], &mut noop);
+    assert!(t.baseline().contains(&TAT_1) && t.baseline().contains(&TAT_3));
+
     set_copy_slots(Vec::new());
+}
+
+#[test]
+fn a_tattoo_tried_takes_off_only_the_tattoos_it_covers() {
+    let mut cat = |i: u32| Some(if i < 10 { "Torso Tattoos" } else { "T-Shirts & Tops" }.to_string());
+    let covers = |new: u32, worn: u32| (new, worn) == (3, 1) || worn > 9;
+    let c = super::compose::compose_look_with(&[1, 2, 11], Some(3), false, &mut cat, &covers);
+    assert_eq!((c.look, c.replaced), (vec![2, 3, 11], vec![1]));
 }
 
 #[test]

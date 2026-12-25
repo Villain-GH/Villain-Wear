@@ -43,7 +43,7 @@ pub trait Backend {
 // ---- the player's look controls (the Vicky mod's settings, now part of the studio)
 
 /// How the game's own wardrobe, barber and shops treat the look: `Off` always the chosen look, `On` the game's
-/// wardrobe wins, `Auto` the wardrobe wins unless it holds Lucia's own body.
+/// clothes always win, `Auto` they win where they differ from those the look was picked over.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WardrobeMode {
     Off,

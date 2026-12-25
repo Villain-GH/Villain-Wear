@@ -1,6 +1,11 @@
 use super::*;
 
 pub fn compose_look(base: &[u32], preview: Option<u32>, strip: bool, cat: &mut dyn FnMut(u32) -> Option<String>) -> Composed {
+    compose_look_with(base, preview, strip, cat, &|new, worn| crate::catalog().is_some_and(|c| c.tattoo_covers(new, worn)))
+}
+
+/// `covers(new, worn)`: whether tattoo `new` lies over tattoo `worn`, which then comes off.
+pub(super) fn compose_look_with(base: &[u32], preview: Option<u32>, strip: bool, cat: &mut dyn FnMut(u32) -> Option<String>, covers: &dyn Fn(u32, u32) -> bool) -> Composed {
     // a whole-body preset of an external add-on tab is no item: it is the look itself, for a preview and for a keep alike
     if let Some(p) = preview.filter(|p| cac_core::addon::is_preset(*p)) {
         // the edited target's body (an NPC target's own, not the played lead's)
@@ -11,7 +16,7 @@ pub fn compose_look(base: &[u32], preview: Option<u32>, strip: bool, cat: &mut d
     if let Some(o) = preview.filter(|p| cac_core::outfits::is_outfit(*p)) {
         return match crate::outfits_logic::outfit_pairs(o) {
             Some(pairs) => outfit_look(base, &pairs.iter().map(|p| p.0).collect::<Vec<_>>(), cat),
-            None => compose_look(base, None, strip, cat),
+            None => compose_look_with(base, None, strip, cat, covers),
         };
     }
     let mut look: Vec<u32> = Vec::with_capacity(base.len() + 1);
@@ -29,6 +34,7 @@ pub fn compose_look(base: &[u32], preview: Option<u32>, strip: bool, cat: &mut d
             let cover = if strip { tattoo_strip(&pc) } else { &[] };
             let hidden = if strip { hidden_cover(&pc) } else { Vec::new() };
             let own_face = own_face_of(&pc);
+            let tattoo = is_tattoo_category(&pc);
             look.retain(|b| {
                 if *b == p {
                     return true;
@@ -38,6 +44,10 @@ pub fn compose_look(base: &[u32], preview: Option<u32>, strip: bool, cat: &mut d
                     return false;
                 }
                 let bc = cat(*b);
+                if tattoo && bc.as_deref().is_some_and(is_tattoo_category) && covers(p, *b) {
+                    replaced.push(*b);
+                    return false;
+                }
                 if let (Some(g), Some(bc)) = (group.as_deref(), bc.as_deref()) {
                     if slot_group(bc) == Some(g) || body_clash(&pc, bc) {
                         replaced.push(*b);

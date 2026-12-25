@@ -234,6 +234,61 @@ pub fn own_legs_of_torso(torso: u32) -> Option<u32> {
     part_at(own, Place::Lower)
 }
 
+/// The title's slots of a torso and of legs (`bodyuppers`, `bodylowers`).
+const TORSO_SLOT: u32 = 0x3817_131d;
+const LEGS_SLOT: u32 = 0x4492_5bfd;
+/// `fullbody` and the other forms of the three: a body made another way, which lacks nothing.
+const OTHER_BODY_SLOTS: [u32; 7] = [0xAC82_AD6B, 0x20AA_FA4D, 0x5E03_C64B, 0xCFDF_F07D, 0x4B89_4C48, 0x71D8_70AD, 0xA684_DF51];
+/// Two people whose own outfit has a torso and no legs, with the legs every other body with that torso has (Modmee
+/// `story_body.inc` `complete_lower`).
+const LEGS_OF: [(u32, u32); 2] = [(0x7333_67a8, 0x53a7_5c53), (0x8c35_2341, 0x6326_fdcb)];
+
+/// The torso or the legs `items` lack while they have the other of the two, None when nothing is missing or nobody knows
+/// what belongs there. A lead's own half first, then that of the first of `looks` holding the half that is there. No
+/// outfit of the title's has one without the other: a piece whose files were late is silently left off a dress.
+pub fn missing_half(items: &[u32], slot: &dyn Fn(u32) -> Option<u32>, looks: &[&[u32]]) -> Option<u32> {
+    let have = lone_half(items, slot)?;
+    let want = if half(have, slot) == Some(Place::Upper) { Place::Lower } else { Place::Upper };
+    let leads = [&LUCIA[..], &JASON[..]].into_iter().find(|t| t.iter().any(|p| p.item == have)).and_then(|t| part_at(t, want));
+    leads
+        .or_else(|| looks.iter().filter(|l| l.contains(&have)).find_map(|l| find_half(l, want, slot)))
+        .or_else(|| LEGS_OF.iter().find(|p| want == Place::Lower && p.0 == have).map(|p| p.1))
+        .filter(|&i| !is_child(i))
+}
+
+/// Whether an item is a torso or legs: the tables first, then the slot it is worn in.
+fn half(item: u32, slot: &dyn Fn(u32) -> Option<u32>) -> Option<Place> {
+    match place(item) {
+        p @ (Place::Upper | Place::Lower) => Some(p),
+        Place::Other => match slot(item)? {
+            TORSO_SLOT => Some(Place::Upper),
+            LEGS_SLOT => Some(Place::Lower),
+            _ => None,
+        },
+        _ => None,
+    }
+}
+
+fn find_half(items: &[u32], want: Place, slot: &dyn Fn(u32) -> Option<u32>) -> Option<u32> {
+    items.iter().copied().find(|&i| i != 0 && half(i, slot) == Some(want))
+}
+
+/// The torso worn without legs, or the legs worn without a torso.
+pub fn lone_half(items: &[u32], slot: &dyn Fn(u32) -> Option<u32>) -> Option<u32> {
+    let have = match (find_half(items, Place::Upper, slot), find_half(items, Place::Lower, slot)) {
+        (Some(one), None) | (None, Some(one)) => one,
+        _ => return None,
+    };
+    (!items.iter().any(|&i| slot(i).is_some_and(|s| OTHER_BODY_SLOTS.contains(&s)))).then_some(have)
+}
+
+/// Both halves are in a worn list of (item, slot).
+pub fn is_whole(worn: &[(u32, u32)]) -> bool {
+    let items: Vec<u32> = worn.iter().map(|p| p.0).collect();
+    let slot = |i: u32| worn.iter().find(|p| p.0 == i).map(|p| p.1);
+    find_half(&items, Place::Upper, &slot).is_some() && find_half(&items, Place::Lower, &slot).is_some()
+}
+
 fn identity_piece(parts: &[Part], item: u32) -> bool {
     parts.iter().any(|p| p.item == item && p.place != Place::Hair && p.place != Place::Colour)
 }
@@ -395,11 +450,10 @@ impl Episode {
     }
 }
 
-/// One log line for the repair of `who` (`added` from `missing_anatomy`): what was found and added.
-pub fn log_line(who: u32, worn: usize, added: &[(u32, u32)]) -> String {
-    let name = if who == CHAR_LUCIA { "Lucia" } else { "Jason" };
+/// One log line for the repair of `who`: what was found and added.
+pub fn log_line(who: &str, worn: usize, added: &[(u32, u32)]) -> String {
     let ids: Vec<String> = added.iter().map(|(i, v)| format!("{i:08x}/{v:08x}")).collect();
-    format!("story body: hollow {name} ({worn} worn), adding absent anatomy {}", ids.join(" "))
+    format!("story body: {who} without a whole body ({worn} worn), adding absent anatomy {}", ids.join(" "))
 }
 
 #[cfg(test)]
@@ -410,6 +464,33 @@ mod tests {
         table(who).unwrap().iter().filter(|p| !skip.contains(&p.place)).map(|p| (p.item, p.variant)).collect()
     }
     const ANATOMY: [Place; 4] = [Place::Face, Place::Head, Place::Upper, Place::Lower];
+
+    #[test]
+    fn half_a_body_gets_its_other_half() {
+        const TORSO: u32 = 0x492e_ee75;
+        const LEGS: u32 = 0x07d2_7af3;
+        const SHORTS: u32 = 0x1234_5678;
+        let none = |_: u32| None;
+        assert_eq!(missing_half(&[TORSO, SHORTS], &none, &[]), Some(LEGS), "Lucia in shorts without her legs");
+        assert_eq!(missing_half(&[SHORTS, LEGS], &none, &[]), Some(TORSO));
+        assert_eq!(missing_half(&[TORSO, LEGS, SHORTS], &none, &[]), None, "whole");
+        assert_eq!(missing_half(&[SHORTS], &none, &[]), None, "no body at all is `hollow`'s");
+
+        // another person: from a look that has the half that is there
+        let slot = |i: u32| match i {
+            0xA1 => Some(TORSO_SLOT),
+            0xA2 | 0xB2 => Some(LEGS_SLOT),
+            0xF0 => Some(OTHER_BODY_SLOTS[0]),
+            _ => None,
+        };
+        let looks: [&[u32]; 3] = [&[0xB1, 0xB2], &[0xA1, SHORTS], &[0xA1, 0xA2]];
+        assert_eq!(missing_half(&[0xA1, SHORTS], &slot, &looks), Some(0xA2));
+        assert_eq!(missing_half(&[0xA1, SHORTS], &slot, &looks[..2]), None, "nobody knows");
+        assert_eq!(missing_half(&[0xA1, 0xA2], &slot, &looks), None);
+        assert_eq!(missing_half(&[0xA1, 0xF0], &slot, &looks), None, "a body in one piece");
+        assert_eq!(missing_half(&[LEGS_OF[0].0], &none, &[]), Some(LEGS_OF[0].1));
+        assert!(is_whole(&[(0xA1, TORSO_SLOT), (0xA2, LEGS_SLOT)]) && !is_whole(&[(TORSO, TORSO_SLOT), (SHORTS, 7)]));
+    }
 
     #[test]
     fn brows_and_lashes_follow_the_head() {
@@ -553,7 +634,7 @@ mod tests {
 
     #[test]
     fn log_line_names_the_character() {
-        assert!(log_line(CHAR_JASON, 12, &[(1, 2)]).contains("hollow Jason (12 worn)"));
+        assert!(log_line("player", 12, &[(1, 2)]).contains("player without a whole body (12 worn)"));
     }
 
     #[test]

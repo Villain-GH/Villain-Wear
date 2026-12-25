@@ -725,7 +725,9 @@ impl Takeover {
                         .map(|p| p.1)
                         .or_else(|| crate::people_slots::learned_slot(id))
                 };
-                if let Some(item_slot) = slot_of(item) {
+                if self.known_cat(item).is_some_and(|c| is_tattoo_category(&c)) {
+                    // a combined tattoo goes beside or over the others, in the same place too (`tattoo_stack`)
+                } else if let Some(item_slot) = slot_of(item) {
                     b.retain(|&x| {
                         if x != item && slot_of(x) == Some(item_slot) {
                             removed.push(x);
@@ -735,7 +737,7 @@ impl Takeover {
                         }
                     });
                 } else if let Some(item_cat) = self.known_cat(item) {
-                    if !is_tattoo_category(&item_cat) && !cac_core::addon::is_addon_category(&item_cat) {
+                    if !cac_core::addon::is_addon_category(&item_cat) {
                         b.retain(|&x| {
                             if x != item && self.known_cat(x).as_deref() == Some(item_cat.as_str()) {
                                 removed.push(x);
@@ -763,8 +765,9 @@ impl Takeover {
                         .map(|p| p.1)
                         .or_else(|| crate::people_slots::learned_slot(id))
                 };
-                let item_slot = slot_of(item);
                 let item_cat = self.known_cat(item);
+                // which tattoos a tattoo takes off is `compose_look`'s: two in one place can lie beside each other
+                let item_slot = slot_of(item).filter(|_| !item_cat.as_deref().is_some_and(is_tattoo_category));
                 let cover: &[&str] = match item_cat.as_deref() {
                     Some("Bras & Bikini Tops") => &UNDERWEAR_STRIP_UPPER,
                     Some("Underwear" | "Bikini Bottoms & Leggings") => &UNDERWEAR_STRIP_LOWER,
