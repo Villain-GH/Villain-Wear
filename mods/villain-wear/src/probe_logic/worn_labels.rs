@@ -62,7 +62,26 @@ pub fn is_lash_slot(slot: u32) -> bool {
     matches!(slot, 0xde72_533b | 0x9fa9_b61d | 0xdd78_6bf7 | 0x83a6_64e7)
 }
 
+/// Small things on the clothes that no shop sells (primary + alt + proxy, Kerosene metaped.cpp `kAccessories`), with
+/// their name on a card: the lamp on the shoulder of Jason's scuba outfit is one.
+fn worn_extra(slot: u32) -> Option<&'static str> {
+    Some(match slot {
+        0xa478_703e | 0x6d70_04fe | 0x3e43_3b5f => "light",
+        0x3f7f_3587 | 0x35bc_0933 | 0x3abf_c3ee => "badge",
+        0xf833_735a | 0xf463_f569 | 0x3620_668e => "pin",
+        0x5374_a87e | 0x98c1_c4ce | 0xae0c_adf3 => "patch",
+        0x2bba_24d3 | 0x71c2_ec23 | 0x041e_206d => "belt buckle",
+        0x36f7_8b53 | 0x198c_9a6e | 0xbb96_160d => "bag strap",
+        0xef9f_3dc2 | 0x46b0_d46f | 0x25ed_e02a => "wings",
+        _ => return None,
+    })
+}
+
 pub fn worn_slot_category(slot: u32) -> Option<&'static str> {
+    // an accessory category that stacks: a single pick leaves them on, another outfit takes them off
+    if worn_extra(slot).is_some() {
+        return Some("Necklaces & Chains");
+    }
     Some(match slot {
         // Headwear (primary + alt + proxy, Kerosene metaped.cpp)
         0x9925_c067 | 0x1d79_b81c | 0xf9c3_eb12
@@ -135,6 +154,7 @@ pub fn worn_slot_category(slot: u32) -> Option<&'static str> {
 /// came with) is added as "Mandy's top". Not a clothing slot (hair, head, body, skin): empty, no chip.
 pub fn worn_piece_label(slot: u32, whose: Option<&str>) -> String {
     let what = match worn_slot_category(slot) {
+        _ if worn_extra(slot).is_some() => worn_extra(slot).unwrap_or_default(),
         Some("Masks") => "mask",
         Some("Hats & Caps") => "hat",
         Some("Helmets") => "helmet",

@@ -266,16 +266,23 @@ pub fn request_restore() {
     emit("player_wear_restore_requested", &[]);
 }
 
-/// UI thread: a confirmed Wear with no outfit change (eyes, face, body or bounce only): those are saved and the player
-/// is not dressed again — except under `Lead` eye scope when an eye colour changed or `EYE_ON` is active while the
-/// player is not yet wearing an eye child (`0xfffb00c0+`), which swaps the private eye child onto the player via a dress.
-pub fn request_saves_only() {
+/// UI thread, a confirmed Wear: the body, face, walk, fitness, eye and panel choices of the character in the menu are
+/// saved. True: the eye colour changed.
+pub fn save_sliders() -> bool {
     crate::body_shape::wear_save();
     crate::walk_style::wear_save();
     crate::face_sculpt::wear_save();
     crate::fitness::wear_save();
     let eye_changed = crate::eye_colour::wear_save();
     crate::addon_host::panels_wear_save();
+    eye_changed
+}
+
+/// UI thread: a confirmed Wear with no outfit change (eyes, face, body or bounce only): those are saved and the player
+/// is not dressed again — except under `Lead` eye scope when an eye colour changed or `EYE_ON` is active while the
+/// player is not yet wearing an eye child (`0xfffb00c0+`), which swaps the private eye child onto the player via a dress.
+pub fn request_saves_only() {
+    let eye_changed = save_sliders();
     let global = crate::eye_colour::is_global_scope();
     let eye_on = crate::add_items::EYE_ON.load(Relaxed);
     let has_child = if !global && !eye_changed && eye_on { player_wears_eye_child() } else { false };
@@ -330,12 +337,7 @@ pub fn request() {
 fn request_as(strict: bool) {
     RESTORE.store(false, Release);
     STRICT.store(strict, Release);
-    crate::body_shape::wear_save();
-    crate::walk_style::wear_save();
-    crate::face_sculpt::wear_save();
-    crate::fitness::wear_save();
-    crate::eye_colour::wear_save();
-    crate::addon_host::panels_wear_save();
+    save_sliders();
     raise_request();
     emit("player_wear_requested", &[]);
 }
@@ -1185,6 +1187,21 @@ fn item_cat(item: u32) -> Option<u32> {
     }
 }
 
+/// The category of the slot `item` goes in, for a piece no catalog lists.
+pub(crate) fn slot_category(item: u32) -> Option<&'static str> {
+    item_cat(item).and_then(pl::worn_slot_category)
+}
+
+/// A part of the body itself: never taken off.
+pub(crate) fn is_body_piece(item: u32) -> bool {
+    wl::is_body(item) || cac_core::outfits::LUCIA_BODY.contains(&item) || crate::appearance_logic::JASON_BODY.contains(&item) || crate::body_split::is_body(item)
+}
+
+/// A piece no catalog lists that is clothing by its slot: the wardrobe takes it off when the look lacks it.
+fn is_unlisted_clothing(item: u32) -> bool {
+    !in_catalog(item) && !is_body_piece(item) && slot_category(item).is_some_and(crate::undress_logic::is_clothing)
+}
+
 /// Why Wear cannot act now (None: it may). Same checks as body_shape.rs `blocked`, plus a character switch, a dead
 /// player and a model change in flight.
 pub(crate) fn blocked(me: H) -> Option<&'static str> {
@@ -1569,7 +1586,7 @@ fn start(now: u64, restore: bool, strict: bool) -> Option<Job> {
     WEAR_LEAD.store(usize::from(male), Relaxed);
     let mut job = Job { me, model: crate::coll_dress::PLAYER_MODEL.load(Relaxed), who, whom, name, look: shown, inv, male, before: Vec::new(), plan: None, calls: Vec::new(), call_failed: Vec::new(), live_only: Vec::new(), restore: source == "start_outfit", from_live: source == "live_worn", base_vars, eye_wait_since: None, step: Step::Live, pairs: Vec::new(), strict, undo_refused: None, plan_look: look.clone(), before_hair, before_worn, kept: source == "live_worn" && KEPT_DRESS.lock().is_ok_and(|d| d.is_some()), unlock: Vec::new(), spot: None };
     match wardrobe {
-        Ok((items, spot)) => match wl::plan_with(&items, &look, &in_wardrobe_catalog, source == "undress") {
+        Ok((items, spot)) => match wl::plan_with(&items, &look, &in_wardrobe_catalog, &is_unlisted_clothing, source == "undress") {
             Ok(p) => {
                 emit(
                     "player_wear_plan",

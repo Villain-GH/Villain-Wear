@@ -96,8 +96,7 @@ impl State {
 }
 
 /// The look left after the categories `off` (a clothing test on the category) come off the worn items, or None when
-/// nothing is worn in them. `cat_of` is the catalog category of an item (None: not in the catalog: stays, the wardrobe
-/// only ever takes catalog pieces off). `keep` items never come off (a body item, Lucia's body parts).
+/// nothing is worn in them. `cat_of` is the category of an item, by the catalog or its slot (None: neither knows it: stays). `keep` items never come off (a body item, Lucia's body parts).
 pub fn strip_look(worn: &[u32], cat_of: &dyn Fn(u32) -> Option<String>, off: &dyn Fn(&str) -> bool, keep: &dyn Fn(u32) -> bool) -> Option<Vec<u32>> {
     let mut look: Vec<u32> = Vec::with_capacity(worn.len());
     let mut removed = false;

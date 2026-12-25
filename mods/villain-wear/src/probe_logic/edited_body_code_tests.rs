@@ -614,3 +614,28 @@ fn full_head_fur_masks_strip_lashes_and_brows_alongside_non_hat_hair() {
         assert!(!look.contains(&CAT_EYEBROW), "catalog eyebrows stripped under {mask:08x}");
     }
 }
+
+/// 12-24: the lamp of Jason's scuba outfit, which no catalog lists, stayed on through every other outfit. It goes whether
+/// its category or only its slot is known; the head, hair and a tattoo stay.
+#[test]
+fn another_outfit_takes_off_the_unlisted_lamp_of_the_last_one() {
+    let (head, hair, lamp, other_lamp, badge_slot_unknown, suit, shirt) = (1u32, 2, 3, 4, 5, 6, 7);
+    let mut cat = |i: u32| -> Option<String> {
+        match i {
+            1 => Some("slot:378ad10c".into()),
+            2 => Some("slot:864b03ae".into()),
+            3 => Some("slot:a478703e".into()),
+            4 => worn_slot_category(0x6d70_04fe).map(str::to_string),
+            6 => Some("Coveralls & Unitards".into()),
+            7 => Some("Shirts".into()),
+            _ => None,
+        }
+    };
+    let base = [head, hair, lamp, other_lamp, badge_slot_unknown, suit];
+    let c = outfit_look_over(&base, &[shirt], &mut cat, false, false);
+    assert_eq!(c.look, vec![head, hair, badge_slot_unknown, shirt]);
+    assert_eq!(c.replaced, vec![lamp, other_lamp, suit]);
+    // a single pick changes only itself
+    let c = compose_look(&base, Some(shirt), false, &mut cat);
+    assert!(c.look.contains(&lamp) && c.look.contains(&other_lamp));
+}

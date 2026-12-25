@@ -19,7 +19,7 @@
 //! Runs on the game's script thread, from `vise_link::tick`.
 
 use std::collections::HashMap;
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering::*};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering::*};
 use std::sync::{LazyLock, Mutex};
 
 use cac_body_pure as bp;
@@ -397,6 +397,10 @@ struct PlayerSt {
     /// Let-go rule for the played ped's saved DOFs (a DOF the game animates is not fought every tick).
     hold: bp::Hold,
     last_check_ms: u64,
+    /// `PLAYER_DRESSES` at the last tick.
+    dresses: u64,
+    /// When to log what the body shows (`REPORT_MS`).
+    report_at: Option<u64>,
     clones: Vec<CloneSt>,
     clones_at: u64,
 }
@@ -434,6 +438,33 @@ fn model_let_go_clear(model: u64, id: u32) {
         }
     }
 }
+/// The models whose body was worn (Wear) this session: their sliders are held on the played character whatever the game
+/// writes, as Modmee's `F5ModelControls::manual` (plugin.cpp:3580). A body read from the file only can be let go.
+static WORN: Mutex<Vec<u64>> = Mutex::new(Vec::new());
+
+fn worn_now(model: u64) -> bool {
+    WORN.lock().unwrap_or_else(|e| e.into_inner()).contains(&model)
+}
+
+/// The game dressed the played character: it sets the body controls again then, which is no animation, so the ones let
+/// go are tried again (Modmee `F5ModelControls::observe`).
+static PLAYER_DRESSES: AtomicU64 = AtomicU64::new(0);
+
+/// Any thread: the game is about to dress the played character.
+pub(crate) fn player_dressed() {
+    PLAYER_DRESSES.fetch_add(1, Relaxed);
+}
+
+/// What to do with a chosen control of the played character.
+fn player_decision(hold: &mut bp::Hold, worn: bool, id: u32, cur: f32, want: f32, now: u64) -> bp::Decision {
+    if worn {
+        return if (cur - want).abs() <= bp::EPS { bp::Decision::InSync } else { bp::Decision::Write };
+    }
+    hold.decide_mode(id, cur, want, now, true, false)
+}
+
+/// The read-back after a body was put on the played character is logged this long after.
+const REPORT_MS: u64 = 1_500;
 /// Faster post-fade settle for `apply_saved_to_player` (ms) so body shape restores promptly after cutscene fades.
 const PLAYER_SETTLE_MS: u64 = 250;
 
@@ -498,6 +529,7 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
             });
             let mut hold = bp::Hold::new();
             hold.seed_let_go(&model_let_go_ids(model));
+            let new_choice = g.as_ref().is_none_or(|p| p.model != model || p.saved_gen != saved_gen);
             *g = Some(PlayerSt {
                 ped: player,
                 model,
@@ -511,6 +543,8 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
                 written_size: prev_wsize,
                 hold,
                 last_check_ms: now,
+                dresses: PLAYER_DRESSES.load(Relaxed),
+                report_at: new_choice.then_some(now + REPORT_MS),
                 clones: Vec::new(),
                 clones_at: 0,
             });
@@ -557,11 +591,29 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
             p.written_size |= write_size(player, sz).changed;
         }
     }
+    let dresses = PLAYER_DRESSES.load(Relaxed);
+    if p.dresses != dresses {
+        p.dresses = dresses;
+        for &(id, _) in &p.ov.ctl {
+            p.hold.reset(id);
+            model_let_go_clear(p.model, id);
+        }
+    }
+    let worn = worn_now(p.model);
+    if p.report_at.is_some_and(|t| now >= t) {
+        p.report_at = None;
+        let shown = p.ov.ctl.iter().filter(|(id, want)| {
+            let slot = p.slots.iter().find(|(i, _)| i == id).map(|(_, s)| *s);
+            slot.and_then(|s| read_dof(p.store, s)).is_some_and(|cur| (cur - want).abs() <= bp::EPS)
+        });
+        let size = want_size.map_or("own".to_string(), |s| format!("{s:.3}"));
+        crate::log(&format!("body: model {:#x}: {} of {} sliders show on the played character, size {size}, worn now {worn}", p.model, shown.count(), p.ov.ctl.len()));
+    }
     for &(id, want) in &p.ov.ctl {
         let Some(slot) = p.slots.iter().find(|(i, _)| *i == id).map(|(_, s)| *s) else { continue };
         let Some(cur) = read_dof(p.store, slot) else { continue };
         // Modmee plugin.cpp:3763-3816 method: let go of a control the game keeps rewriting, do not fight it every tick.
-        match p.hold.decide_mode(id, cur, want, now, false, false) {
+        match player_decision(&mut p.hold, worn, id, cur, want, now) {
             bp::Decision::Write => {
                 if set_param(base, p.store, id, want) && !p.written_ids.contains(&id) {
                     p.written_ids.push(id);
@@ -569,7 +621,7 @@ fn apply_saved_to_player(base: usize, player: usize, copy: usize, open: bool, no
             }
             bp::Decision::LetGo => {
                 model_let_go_add(p.model, id);
-                note_with("player_let_go", || format!("ped={player:#x} id={id:#010x}"));
+                crate::log(&format!("body: the game keeps setting slider control {id:#010x} on the played character: left to it until the next dress"));
             }
             bp::Decision::InSync | bp::Decision::Skip => {}
         }
@@ -1037,11 +1089,22 @@ fn flush(st: &mut St) {
 /// Wear confirmed: the body choices of the character in the menu are saved; the played character takes them from
 /// the file. Owner 12-12: "Body/face modifications should also require a wear confirm before applying".
 pub fn wear_save() {
+    save_worn(None);
+}
+
+/// Wear of a person tried on goes on the lead, who keeps their own model: the body goes to the lead with it.
+pub fn wear_save_on(lead: u64) {
+    save_worn(Some(lead));
+}
+
+fn save_worn(on: Option<u64>) {
     let (model, own) = {
         let mut guard = ST.lock().unwrap_or_else(|e| e.into_inner());
         let Some(st) = guard.as_mut() else { return };
         st.dirty_at = None;
-        (st.model, st.own.get(&st.model).copied())
+        // no character read since the menu opened: nothing chosen
+        let model = if st.model == 0 { 0 } else { on.unwrap_or(st.model) };
+        (model, st.own.get(&model).copied())
     };
     if model == 0 {
         return;
@@ -1059,6 +1122,13 @@ pub fn wear_save() {
     // played character (a point is only added when it differs from the newest).
     crate::restore_points::snapshot(crate::controls::active_lead_gender());
     save_file(model, &ov, own);
+    {
+        let mut worn = WORN.lock().unwrap_or_else(|e| e.into_inner());
+        if !worn.contains(&model) {
+            worn.push(model);
+        }
+    }
+    MODEL_LET_GO.lock().unwrap_or_else(|e| e.into_inner()).remove(&model);
     SAVED_GEN.fetch_add(1, Relaxed);
 }
 
@@ -1209,6 +1279,19 @@ mod tests {
         unwatch_when_floored();
         assert!(watched(0x2_0000) && before_title_dress(0x2_0000));
         forget(0x2_0000);
+    }
+
+    /// The game sets a slider again with moving values while it dresses the played character: a body just worn stays
+    /// held, one from the file is only let go after 45 rewrites.
+    #[test]
+    fn a_worn_body_is_never_let_go_on_the_played_character() {
+        let run = |worn: bool, n: u64| {
+            let mut hold = bp::Hold::new();
+            (0..n).map(|i| player_decision(&mut hold, worn, 7, 0.01 * (i % 5) as f32, 0.8, i * 40)).collect::<Vec<_>>()
+        };
+        assert!(run(true, 200).iter().all(|d| *d == bp::Decision::Write));
+        assert!(run(false, 20).iter().all(|d| *d == bp::Decision::Write));
+        assert!(run(false, 200).contains(&bp::Decision::LetGo));
     }
 
     #[test]

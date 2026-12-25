@@ -1532,6 +1532,9 @@ unsafe extern "win64" fn outfit_entered(regs: *mut Regs) {
     if is_preview_copy(regs.rcx) {
         return;
     }
+    if regs.rcx == local_player() {
+        crate::body_shape::player_dressed();
+    }
     let record = mem::u64(regs.rcx as usize + 0x20);
     let Some(lead) = record.and_then(lead_of_record) else {
         // "Body: theirs": a ped of the character's own model, which the lead is built from.

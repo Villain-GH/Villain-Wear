@@ -73,7 +73,12 @@ pub fn outfit_look_over(base: &[u32], outfit: &[u32], cat: &mut dyn FnMut(u32) -
         }
         let goes = match cat(b) {
             None => own_model,
-            Some(c) if c.starts_with("slot:") => own_model || filled.contains(&c),
+            // a piece no catalog lists: clothing by its slot goes as a catalog piece does (a lamp stayed on Jason's
+            // shoulder through every other outfit)
+            Some(c) if c.starts_with("slot:") => {
+                let by_slot = u32::from_str_radix(&c["slot:".len()..], 16).ok().and_then(worn_slot_category);
+                own_model || filled.contains(&c) || by_slot.is_some_and(|c| !outfit_keeps_category(c))
+            }
             Some(c) => {
                 let slot_taken = slot_group(&c).is_some_and(|g| filled.iter().any(|f| f == g));
                 let stays = outfit_keeps_category(&c) || cac_core::addon::is_addon_category(&c);

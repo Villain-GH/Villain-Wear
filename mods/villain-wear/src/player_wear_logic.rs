@@ -150,12 +150,13 @@ pub enum Refuse {
 /// The diff from the wardrobe as it is to the look (Kerosene `applyList`, 1:1): what the look does not have comes off
 /// (only catalog pieces, never the body item), what it has goes on. `in_catalog` is the Villain Wear catalog.
 pub fn plan(items: &[Owned], look: &[u32], in_catalog: &dyn Fn(u32) -> bool) -> Result<Plan, Refuse> {
-    plan_with(items, look, in_catalog, false)
+    plan_with(items, look, in_catalog, &|_| false, false)
 }
 
 /// `plan`; `undress` (Take Off Everything / Stay Undressed): a look without any catalog piece is fine, and what the look
-/// lacks comes off whatever else the look holds (no `kept_on`).
-pub fn plan_with(items: &[Owned], look: &[u32], in_catalog: &dyn Fn(u32) -> bool, undress: bool) -> Result<Plan, Refuse> {
+/// lacks comes off whatever else the look holds (no `kept_on`). `unlisted`: clothing by its slot that the catalog does
+/// not have; it comes off too, and is never put on.
+pub fn plan_with(items: &[Owned], look: &[u32], in_catalog: &dyn Fn(u32) -> bool, unlisted: &dyn Fn(u32) -> bool, undress: bool) -> Result<Plan, Refuse> {
     let mut want: Vec<u32> = Vec::new();
     let mut p = Plan::default();
     for &id in look {
@@ -172,7 +173,7 @@ pub fn plan_with(items: &[Owned], look: &[u32], in_catalog: &dyn Fn(u32) -> bool
         return Err(Refuse::EmptyLook);
     }
     for (i, o) in items.iter().enumerate() {
-        if o.worn && !is_body(o.item) && !want.contains(&o.item) && in_catalog(o.item) {
+        if o.worn && !is_body(o.item) && !want.contains(&o.item) && (in_catalog(o.item) || (unlisted(o.item) && !look.contains(&o.item))) {
             p.off.push(i);
         }
     }
@@ -732,6 +733,17 @@ mod tests {
         assert!(p.on.is_empty());
         assert_eq!(p.not_catalog, vec![0x6000]);
         assert_eq!(p.already, vec![1]);
+    }
+
+    #[test]
+    fn clothing_the_catalog_does_not_list_comes_off_with_its_outfit() {
+        // 0x5000 a head, 0x5001 the lamp of the last outfit
+        let w = vec![o(0x5000, true), o(0x5001, true), o(1, true)];
+        let lamp = |i: u32| i == 0x5001;
+        assert_eq!(plan_with(&w, &[1], &cat, &lamp, false).unwrap().off, vec![1]);
+        assert_eq!(plan_with(&w, &[], &cat, &lamp, true).unwrap().off, vec![1, 2]);
+        let p = plan_with(&w, &[1, 0x5001], &cat, &lamp, false).unwrap();
+        assert!(p.off.is_empty() && p.kept_on.is_empty(), "{p:?}");
     }
 
     #[test]

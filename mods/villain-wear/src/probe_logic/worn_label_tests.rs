@@ -9,6 +9,7 @@ fn uncatalogued_worn_pieces_get_general_names() {
     assert_eq!(worn_piece_label(0xe42f_a6f7, Some("Mandy")), "Mandy's bracelet");
     assert_eq!(worn_piece_label(0x284f_1925, None), "Necklace");
     assert_eq!(worn_piece_label(0xa997_270c, Some("Mandy")), "Mandy's bikini top");
+    assert_eq!(worn_piece_label(0xa478_703e, None), "Light");
     assert_eq!(worn_piece_label(0x2B7F_9BC8, None), "");
     assert_eq!(worn_piece_label(0x1234_5678, Some("Mandy")), "");
     let worn = [(1, 0x3f50_f104), (2, 0x3f50_f104), (3, 0xc694_e875), (4, 0x777e_c6ef), (0, 0x3f50_f104), (5, 0x1234_5678), (6, 0xe42f_a6f7)];

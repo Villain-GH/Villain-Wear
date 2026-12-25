@@ -47,8 +47,9 @@ fn save(st: &State) {
     }
 }
 
+/// The catalog's category, else the one of the slot the piece goes in.
 fn category(item: u32) -> Option<String> {
-    crate::catalog().and_then(|c| c.get(item)).map(|it| it.category.clone())
+    crate::catalog().and_then(|c| c.get(item)).map(|it| it.category.clone()).or_else(|| crate::player_wear::slot_category(item).map(str::to_string))
 }
 
 /// Stay Undressed is on (the menu button's state).
@@ -191,7 +192,7 @@ pub fn tick() {
         }
     }
     let Some(worn) = crate::player_wear::live_worn_items() else { return };
-    let keep = |i: u32| crate::player_wear_logic::is_body(i) || cac_core::outfits::LUCIA_BODY.contains(&i) || crate::appearance_logic::JASON_BODY.contains(&i) || crate::body_split::is_body(i);
+    let keep = crate::player_wear::is_body_piece;
     let everything = |c: &str| ul::is_clothing(c);
     let kept = |c: &str| state.is_off(c);
     let off: &dyn Fn(&str) -> bool = if once { &everything } else { &kept };

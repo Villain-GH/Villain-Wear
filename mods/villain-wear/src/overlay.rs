@@ -1427,6 +1427,11 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
                 !presenter.app().wear_changes_outfit() && lead_can_wear(k, edited_lead()) && put_person_on_lead(presenter.app_mut(), k, crate::model_swap::playing_other())
             });
             if on_lead {
+                match edited_lead() {
+                    Some(Gender::Female) => crate::body_shape::wear_save_on(cac_core::LUCIA_KEY),
+                    Some(Gender::Male) => crate::body_shape::wear_save_on(cac_core::JASON_KEY),
+                    _ => {}
+                }
                 end_model_preview();
             } else if let Some(k) = stood {
                 // a character tried on: Wear makes the player this person, as dressed now; one of the other body is also
@@ -1437,6 +1442,7 @@ fn ui_thread(catalog: Arc<Catalog>, writer: cac_render::Writer, focus: Arc<Focus
                     edited_lead(),
                     presenter.app().wear_changes_outfit()
                 ));
+                crate::player_wear::save_sliders();
                 crate::target::ask_play();
                 let lead = crate::model_swap::original_lead().or_else(crate::add_items::player_body);
                 if let (Some(l @ (Gender::Female | Gender::Male)), Some(them)) = (lead, body_of_key(k)) {
