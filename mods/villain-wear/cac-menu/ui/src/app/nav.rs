@@ -836,7 +836,7 @@ impl App {
         self.baseline = None;
         self.full_reset = true;
         self.dirty = true;
-        self.note("Your save's own look: Wear puts it on", Tone::Good);
+        self.note("Your character's own look: Wear puts it on", Tone::Good);
     }
 
     pub(super) fn click(&mut self) {

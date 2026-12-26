@@ -561,6 +561,8 @@ impl BodyPanel {
         }
         let note = if !v.ready {
             if v.reason.is_empty() { "Waiting for the character to stand. Sliders work once it does.".to_string() } else { v.reason.clone() }
+        } else if self.part == Part::Body {
+            "0 is the character's own body. Changes preview live; press Wear to save.".to_string()
         } else {
             "Changes preview live on the character in front of you; press Wear to save.".to_string()
         };

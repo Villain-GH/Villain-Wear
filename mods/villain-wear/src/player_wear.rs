@@ -562,6 +562,22 @@ fn live_eye_tick() {
     emit("player_wear_requested", &[("why", "eye_colour_at_load".into()), ("model", pl::hex64(model))]);
 }
 
+/// The lead's fresh outfit, for a save that holds somebody else's body on a lead who plays as nobody: Reset and Full
+/// reset went back to that body, so nothing in the menu led out of it.
+fn fresh_for_mixed(pairs: &[cac_core::Piece]) -> Option<Vec<cac_core::Piece>> {
+    // read from the ped itself: after a change of lead `PLAYER_MODEL` can still name the one before
+    let model = pl::read_player(&crate::live::ProcMem, base()).model_key?;
+    if !is_story_lead_model(model) || hair_key(model) != model || crate::data_files::external_swap() {
+        return None;
+    }
+    let who = if model == cac_core::JASON_KEY { wl::CHAR_JASON } else { wl::CHAR_LUCIA };
+    let items: Vec<u32> = pairs.iter().map(|p| plain_item(p.item)).collect();
+    // without the catalog nobody knows which eyes a player can choose
+    let others_eyes = |i: u32| CATALOG.get().is_some() && crate::probe_logic::known_slot(i) == Some(crate::add_items_logic::EYE_CATEGORY) && !crate::add_items_logic::is_eye_child(i) && !in_catalog(i);
+    crate::story_body_logic::anothers_body(who, &items, &others_eyes)
+        .then(|| crate::story_body_logic::fresh_outfit(who).into_iter().map(|(item, pack)| cac_core::Piece { item, pack }).collect())
+}
+
 /// Script thread, every tick, before the load-time dresses below: reads the save's own look once per load.
 fn save_look_tick() {
     if crate::script_host::save_loading(base()) {
@@ -582,7 +598,9 @@ fn save_look_tick() {
     // as a restore point reads it: the clothes and the appearance pieces
     let Some(pairs) = crate::restore_points::live_pieces() else { return };
     SAVE_LOOK_DUE.store(false, Release);
-    emit("save_look_read", &[("pieces", pairs.len().to_string())]);
+    let fresh = fresh_for_mixed(&pairs);
+    emit("save_look_read", &[("pieces", pairs.len().to_string()), ("anothers_body", fresh.is_some().to_string())]);
+    let pairs = fresh.unwrap_or(pairs);
     if let Ok(mut l) = SAVE_LOOK.lock() {
         *l = Some((me, pairs));
     }
@@ -617,6 +635,12 @@ fn hair_key(model: u64) -> u64 {
         _ if ps::restore() => model,
         key => key,
     }
+}
+
+/// The lead is to play as the character of `key` but still has their own head (the character's looks are not in, or were
+/// not found): that character's hair and make-up do not belong on it.
+fn not_yet_worn(model: u64, key: u64) -> bool {
+    key != model && !crate::pswap::wears::lead_wears_other(lead_index(model))
 }
 
 /// The hairstyle picked for whoever the lead of `model` plays as, for the dress hook: None too while the list is busy.
@@ -742,6 +766,9 @@ fn live_hair_tick() {
         return;
     }
     let key = hair_key(model);
+    if not_yet_worn(model, key) {
+        return;
+    }
     if key != model {
         title_hair_tick(model, key);
     }
@@ -944,6 +971,9 @@ fn kept_look_tick() {
         return;
     }
     let key = hair_key(model);
+    if not_yet_worn(model, key) {
+        return;
+    }
     // the hairstyle goes first: it asks for a dress of its own
     if LIVE_HAIR_DONE.load(Relaxed) != key {
         return;
@@ -1055,9 +1085,13 @@ fn kept_over(worn: &[u32], kept: &[(u32, u32)], story: bool) -> (Vec<u32>, Vec<(
 }
 
 /// What the player chose for the lead of `model` besides clothes, for the peds of that lead they do not play: the kept
-/// look, and the hairstyle. None: nothing was chosen, or the lists are busy.
+/// look, and the hairstyle. None: nothing was chosen, the lists are busy, or the lead is to play as another character
+/// (asked for a ped with the lead's own head, which that character's choices do not belong on).
 pub(crate) fn chosen_head(model: u64) -> Option<(Vec<(u32, u32)>, Option<(u32, u32)>)> {
     let key = hair_key(model);
+    if key != model {
+        return None;
+    }
     let mut kept = with_kept(|l| l.iter().find(|k| k.key == key).map(|k| k.pieces.clone())).unwrap_or_default();
     kept.retain(|p| !crate::story_body_logic::lucias_brows_or_lashes(p.0));
     let hair = picked_hairstyle(model);

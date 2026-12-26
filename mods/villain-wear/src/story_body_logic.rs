@@ -217,6 +217,21 @@ fn part_at(parts: &[Part], want: Place) -> Option<u32> {
     parts.iter().find(|p| p.place == want).map(|p| p.item)
 }
 
+/// Whether a row of lead `who` holds somebody else's body: another head, or eyes, torso, legs, brows or lashes of the
+/// other lead, or `others_eyes`. A piece that is only absent does not count (`missing_anatomy` puts those back).
+pub fn anothers_body(who: u32, items: &[u32], others_eyes: &dyn Fn(u32) -> bool) -> bool {
+    let (Some(own), Some(other)) = (table(who), table(if who == CHAR_LUCIA { CHAR_JASON } else { CHAR_LUCIA })) else { return false };
+    let part = |parts: &[Part], i: u32| parts.iter().any(|p| p.item == i && matches!(p.place, Place::Face | Place::Head | Place::Upper | Place::Lower));
+    items.iter().any(|&i| {
+        !part(own, i) && (part(other, i) || place(i) == Place::Head || (who == CHAR_JASON && lucias_brows_or_lashes(i)) || others_eyes(i))
+    })
+}
+
+/// A lead's whole fresh outfit, (item, variant).
+pub fn fresh_outfit(who: u32) -> Vec<(u32, u32)> {
+    table(who).unwrap_or_default().iter().map(|p| (p.item, p.variant)).collect()
+}
+
 /// The torso and legs that belong to a lead's own head.
 pub fn own_body_of_head(head: u32) -> Option<(u32, Option<u32>)> {
     let own = [&LUCIA[..], &JASON[..]].into_iter().find(|t| part_at(t, Place::Head) == Some(head))?;
@@ -492,6 +507,27 @@ mod tests {
             _ => None,
         }));
         assert!(shows_body(&with(&[0xA3]), &|i| (i == 0xA3).then_some(OTHER_BODY_SLOTS[0])), "one piece for all of it");
+    }
+
+    #[test]
+    fn a_save_with_two_bodies_in_it_is_told_from_a_leads_own() {
+        const SHIRT: u32 = 0x1234_5678;
+        const EYES: u32 = 0x2345_6789;
+        let eyes = |i: u32| i == EYES;
+        for (who, other) in [(CHAR_JASON, CHAR_LUCIA), (CHAR_LUCIA, CHAR_JASON)] {
+            let own: Vec<u32> = fresh_outfit(who).iter().map(|p| p.0).collect();
+            assert!(!anothers_body(who, &own, &eyes));
+            assert!(!anothers_body(who, &[&own[..], &[SHIRT]].concat(), &eyes), "other clothes are the player's choice");
+            assert!(!anothers_body(who, &own[..own.len() / 3], &eyes), "absent pieces are not another's");
+            for place in [Place::Face, Place::Head, Place::Upper, Place::Lower] {
+                let theirs = part_at(table(other).unwrap(), place).unwrap();
+                assert!(anothers_body(who, &[&own[..], &[theirs]].concat(), &eyes), "{theirs:08x}");
+            }
+            assert!(anothers_body(who, &[&own[..], &[HEADS[0]]].concat(), &eyes), "a passer-by's head");
+            assert!(anothers_body(who, &[&own[..], &[EYES]].concat(), &eyes));
+        }
+        let jason: Vec<u32> = fresh_outfit(CHAR_JASON).iter().map(|p| p.0).collect();
+        assert!(anothers_body(CHAR_JASON, &[&jason[..], &LUCIAS_FACE[..1]].concat(), &eyes), "her brows on him");
     }
 
     #[test]
