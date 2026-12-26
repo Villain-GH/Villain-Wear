@@ -6,11 +6,14 @@
 //! worn before it (the base of each kind). Anything that takes clothes off again (Take Off Everything, Stay
 //! Undressed, a removed card, a Restore, a save load) drops the set, so the gate never puts back what was taken off.
 
-use std::sync::atomic::{AtomicBool, AtomicU32, Ordering::Relaxed};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering::Relaxed};
 use std::sync::Mutex;
 
 static ON: AtomicBool = AtomicBool::new(false);
 static GEN: AtomicU32 = AtomicU32::new(0);
+/// The lead (0 Lucia, 1 Jason) the published set was put on; `NO_LEAD` for none.
+static LEAD: AtomicUsize = AtomicUsize::new(NO_LEAD);
+const NO_LEAD: usize = usize::MAX;
 /// (generation, the set's (item, variant) pairs, the title's items before it).
 static PUBLISHED: Mutex<Option<(u32, Vec<(u32, u32)>, Vec<u32>)>> = Mutex::new(None);
 
@@ -26,12 +29,13 @@ pub fn on() -> bool {
     ON.load(Relaxed)
 }
 
-/// player_wear: a look went on the played character (its live pairs) over the items the title had worn.
-pub fn publish(pairs: &[(u32, u32)], before: &[u32]) {
+/// player_wear: a look went on the played character, lead `lead` (its live pairs), over the items the title had worn.
+pub fn publish(pairs: &[(u32, u32)], before: &[u32], lead: usize) {
     if !on() || pairs.is_empty() {
         return;
     }
     if let Ok(mut p) = PUBLISHED.lock() {
+        LEAD.store(lead, Relaxed);
         *p = Some((GEN.fetch_add(1, Relaxed) + 1, pairs.to_vec(), before.to_vec()));
     }
 }
@@ -40,6 +44,7 @@ pub fn publish(pairs: &[(u32, u32)], before: &[u32]) {
 pub fn clear() {
     if let Ok(mut p) = PUBLISHED.lock() {
         if p.take().is_some() {
+            LEAD.store(NO_LEAD, Relaxed);
             GEN.fetch_add(1, Relaxed);
         }
     }
@@ -54,4 +59,9 @@ pub fn take_if_new(seen: u32) -> Option<(u32, Vec<(u32, u32)>, Vec<u32>)> {
 /// The generation now (0: no set).
 pub fn generation() -> u32 {
     PUBLISHED.try_lock().ok().and_then(|p| p.as_ref().map(|s| s.0)).unwrap_or(0)
+}
+
+/// The lead the published set belongs to.
+pub fn lead() -> Option<usize> {
+    Some(LEAD.load(Relaxed)).filter(|&l| l != NO_LEAD)
 }

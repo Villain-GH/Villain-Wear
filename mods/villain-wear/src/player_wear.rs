@@ -2140,7 +2140,7 @@ fn finish(j: &mut Job, live: bool) -> bool {
         // worn over an appearance (Lucia as Vicki): kept, so the look comes back with these clothes (appearance.rs)
         crate::appearance::note_worn(&j.pairs);
         // the title's own dressing keeps this set (dress_gate.rs); the base of each kind is what it had worn before
-        crate::dress_gate::publish(&j.pairs, &j.before.iter().map(|o| o.item).collect::<Vec<_>>());
+        crate::dress_gate::publish(&j.pairs, &j.before.iter().map(|o| o.item).collect::<Vec<_>>(), usize::from(j.male));
     }
     j.live_only.sort_unstable();
     j.live_only.dedup();

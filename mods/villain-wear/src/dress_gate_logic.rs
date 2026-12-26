@@ -42,6 +42,16 @@ pub struct SetState {
     base: Vec<Piece>,
 }
 
+/// Whether the set of lead `set` is for the character now played, lead `played` (0 Lucia, 1 Jason). A set belongs to
+/// the lead it was put on: when a mission changes who is played, the title's outfit for the new character goes on as
+/// it is, never under the other lead's body and hair. An unknown lead on either side keeps the earlier behaviour.
+pub fn set_applies(set: Option<usize>, played: Option<usize>) -> bool {
+    match (set, played) {
+        (Some(s), Some(p)) => s == p,
+        _ => true,
+    }
+}
+
 /// The answer for one dress of the played character.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Verdict {
@@ -253,5 +263,18 @@ mod tests {
         let mut s = SetState::default();
         s.set(vec![per(500, BODY), clo(100, TOP)], vec![clo(1, TOP)]);
         assert_eq!(s.gate(&[per(500, BODY), clo(100, TOP)], &all_choice), Verdict::Leave);
+    }
+
+    #[test]
+    fn a_set_applies_only_to_the_lead_it_was_put_on() {
+        let cases = [
+            ("same lead", Some(0), Some(0), true),
+            ("another lead is played", Some(0), Some(1), false),
+            ("played lead unknown", Some(1), None, true),
+            ("set lead unknown", None, Some(0), true),
+        ];
+        for (what, set, played, want) in cases {
+            assert_eq!(set_applies(set, played), want, "{what}");
+        }
     }
 }

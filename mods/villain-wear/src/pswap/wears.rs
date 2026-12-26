@@ -1667,6 +1667,10 @@ fn dress_gate(regs: &mut Regs) {
     }
     // a whole outfit of the title's own (ours are wardrobe-made and left above): a repair waiting from before is out of date
     let seen = GATE_DRESSES.fetch_add(1, Relaxed) + 1;
+    // the set is another lead's (a mission changed who is played): the title's outfit goes on as it is
+    if !gate_set_is_played() {
+        return;
+    }
     let key = (u32::from_le_bytes([look[0], look[1], look[2], look[3]]), u32::from_le_bytes([look[4], look[5], look[6], look[7]]), generation);
     // In the hook only a look that was made before is handed over (Modmee: no composer, no natives here). An outfit not
     // seen yet is queued for the script tick (`gate_make_pending`) and goes on as the title made it this once.
@@ -1838,6 +1842,11 @@ pub(crate) fn gate_make_pending() {
     }
 }
 
+/// Whether the dress gate's set was put on the lead that is played now (`dress_gate_logic::set_applies`).
+fn gate_set_is_played() -> bool {
+    crate::dress_gate_logic::set_applies(crate::dress_gate::lead(), lead_of_player())
+}
+
 /// A miss the gate puts right: the made look, the set's generation and the count of the title's dresses when the miss
 /// happened, and the frames left to wait for its files.
 struct GateRepair {
@@ -1866,6 +1875,10 @@ fn gate_repair_tick() {
         return;
     }
     r.ticks_left -= 1;
+    if !gate_set_is_played() {
+        *g = None;
+        return;
+    }
     if crate::vise_link::cutscene_playing() || crate::player_wear::busy() || !is_resident(r.look) {
         return;
     }
